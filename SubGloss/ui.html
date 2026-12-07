@@ -1,0 +1,1465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SubGloss — German to French Dual Subtitles</title>
+<style>
+  :root {
+    --bg: #0b0d13;
+    --surface: #131722;
+    --surface-2: #191f2e;
+    --surface-hover: #202739;
+    --border: rgba(255, 255, 255, 0.085);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --text: #f3f5fa;
+    --muted: #8f9bb3;
+    --dim: #636f87;
+    --yellow: #ffe678;
+    --cyan: #7ce8ff;
+    --mint: #9bf5b0;
+    --danger: #ff7b89;
+    --ok: #5be39b;
+    --radius: 14px;
+    --radius-sm: 10px;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+    background: radial-gradient(1200px 600px at 15% -10%, rgba(124, 232, 255, 0.07), transparent 60%),
+                radial-gradient(900px 500px at 90% -15%, rgba(255, 230, 120, 0.06), transparent 55%),
+                var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+
+  /* Header */
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 24px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(11, 13, 19, 0.78);
+    backdrop-filter: blur(12px);
+    position: sticky;
+    top: 0;
+    z-index: 20;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .brand-logo {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, #1f273a, #121723);
+    border: 1px solid rgba(255, 230, 120, 0.3);
+    display: grid;
+    place-items: center;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  }
+
+  .brand h1 {
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .brand-tag {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--yellow);
+    background: rgba(255, 230, 120, 0.1);
+    border: 1px solid rgba(255, 230, 120, 0.22);
+    padding: 2px 8px;
+    border-radius: 999px;
+    letter-spacing: 0.02em;
+  }
+
+  .brand-sub {
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    border-radius: 999px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    color: var(--text);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.16s ease;
+  }
+
+  .status-pill:hover {
+    background: var(--surface-hover);
+    border-color: rgba(255, 255, 255, 0.26);
+  }
+
+  .status-pill.needs-key {
+    border-color: rgba(255, 230, 120, 0.55);
+    background: rgba(255, 230, 120, 0.09);
+    color: var(--yellow);
+  }
+
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--yellow);
+  }
+
+  .dot.ok {
+    background: var(--ok);
+    box-shadow: 0 0 8px rgba(91, 227, 155, 0.65);
+  }
+
+  /* Main layout */
+  main {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 20px 24px 28px;
+    display: grid;
+    grid-template-columns: 1.04fr 0.96fr;
+    gap: 20px;
+    align-items: start;
+  }
+
+  @media (max-width: 860px) {
+    main { grid-template-columns: 1fr; }
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+  }
+
+  .card + .card { margin-top: 16px; }
+
+  .section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+
+  .section-title {
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+  }
+
+  /* Quick source pills */
+  .sources-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin-bottom: 14px;
+    padding: 10px 12px;
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius-sm);
+    align-items: center;
+  }
+
+  .sources-label {
+    font-size: 11.5px;
+    color: var(--muted);
+    margin-right: 4px;
+  }
+
+  .source-chip {
+    font-size: 12px;
+    padding: 5px 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(124, 232, 255, 0.25);
+    background: rgba(124, 232, 255, 0.08);
+    color: var(--cyan);
+    cursor: pointer;
+    font-weight: 600;
+    transition: all 0.15s;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .source-chip:hover {
+    background: rgba(124, 232, 255, 0.16);
+    border-color: rgba(124, 232, 255, 0.5);
+  }
+
+  /* Drop zones */
+  .drop-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+
+  .dropzone {
+    position: relative;
+    border: 1.5px dashed var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    padding: 16px 14px;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.16s ease;
+    min-height: 126px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  .dropzone:hover, .dropzone.dragover {
+    border-color: var(--yellow);
+    background: rgba(255, 230, 120, 0.05);
+  }
+
+  .dropzone.loaded {
+    border-style: solid;
+    border-color: rgba(91, 227, 155, 0.45);
+    background: rgba(91, 227, 155, 0.05);
+  }
+
+  .dropzone .badge {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.07);
+    color: var(--muted);
+  }
+
+  .dropzone.de .badge { color: var(--text); background: rgba(255, 255, 255, 0.1); }
+  .dropzone.fr .badge { color: var(--yellow); background: rgba(255, 230, 120, 0.12); }
+
+  .dropzone .dz-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .dropzone .dz-sub {
+    font-size: 11.5px;
+    color: var(--muted);
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dropzone .dz-meta {
+    font-size: 11px;
+    color: var(--ok);
+    font-weight: 600;
+  }
+
+  .dz-clear {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    border: none;
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 13px;
+    display: none;
+    place-items: center;
+  }
+
+  .dropzone.loaded .dz-clear { display: grid; }
+  .dz-clear:hover { background: rgba(255, 123, 137, 0.2); color: var(--danger); }
+
+  /* Controls */
+  .control-group { margin-top: 16px; }
+
+  .control-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    margin-bottom: 8px;
+    display: flex;
+    justify-content: space-between;
+  }
+
+  .seg {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    background: #0e111a;
+    padding: 4px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+  }
+
+  .seg.four { grid-template-columns: repeat(4, 1fr); }
+
+  .seg button {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    padding: 8px 6px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.14s;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .seg button small {
+    font-size: 10px;
+    font-weight: 500;
+    opacity: 0.72;
+  }
+
+  .seg button:hover { color: var(--text); background: rgba(255, 255, 255, 0.04); }
+
+  .seg button.active {
+    background: var(--surface-hover);
+    color: var(--yellow);
+    box-shadow: inset 0 0 0 1px rgba(255, 230, 120, 0.35);
+  }
+
+  .inline-row {
+    display: grid;
+    grid-template-columns: 1.25fr 0.75fr;
+    gap: 12px;
+    margin-top: 14px;
+  }
+
+  /* Primary Button & Progress */
+  .generate-wrap { margin-top: 18px; }
+
+  .btn-primary {
+    width: 100%;
+    padding: 13px 18px;
+    border-radius: 11px;
+    border: none;
+    background: linear-gradient(135deg, #ffe678, #f2c94c);
+    color: #11131a;
+    font-size: 14.5px;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    transition: transform 0.12s, box-shadow 0.16s, opacity 0.16s;
+    box-shadow: 0 6px 20px rgba(255, 230, 120, 0.22);
+  }
+
+  .btn-primary:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 8px 24px rgba(255, 230, 120, 0.32);
+  }
+
+  .btn-primary:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+    box-shadow: none;
+  }
+
+  .btn-secondary {
+    padding: 9px 14px;
+    border-radius: 9px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: all 0.14s;
+    text-decoration: none;
+  }
+
+  .btn-secondary:hover { background: var(--surface-hover); border-color: rgba(255, 255, 255, 0.28); }
+
+  .btn-ghost {
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .btn-ghost:hover { color: var(--text); background: rgba(255, 255, 255, 0.05); }
+
+  .progress-box {
+    display: none;
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    border-radius: 11px;
+    padding: 13px 14px;
+  }
+
+  .progress-box.active { display: block; }
+
+  .progress-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+    font-size: 12.5px;
+  }
+
+  .progress-track {
+    height: 7px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--yellow), var(--cyan));
+    transition: width 0.35s ease;
+  }
+
+  .alert {
+    display: none;
+    margin-top: 12px;
+    padding: 11px 13px;
+    border-radius: 10px;
+    font-size: 12.5px;
+    border: 1px solid rgba(255, 123, 137, 0.35);
+    background: rgba(255, 123, 137, 0.1);
+    color: #ffb4bd;
+  }
+
+  .alert.active { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+
+  /* Cinema Preview */
+  .cinema-screen {
+    position: relative;
+    aspect-ratio: 16 / 9.4;
+    border-radius: 12px;
+    overflow: hidden;
+    background:
+      radial-gradient(ellipse at 50% 35%, #232b40 0%, #111520 55%, #07080d 100%);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 14px 18px 18px;
+    box-shadow: inset 0 0 60px rgba(0, 0, 0, 0.65);
+  }
+
+  .cinema-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.45);
+  }
+
+  .cinema-split-fr {
+    text-align: center;
+    color: var(--yellow);
+    text-shadow: 0 2px 6px #000, 0 0 2px #000;
+    font-weight: 500;
+    min-height: 22px;
+  }
+
+  .cinema-sub-wrap {
+    text-align: center;
+    font-family: Arial, sans-serif;
+    line-height: 1.32;
+    text-shadow:
+      -1.5px -1.5px 0 #000, 1.5px -1.5px 0 #000,
+      -1.5px  1.5px 0 #000, 1.5px  1.5px 0 #000,
+       0px    2px   6px rgba(0, 0, 0, 0.9);
+  }
+
+  .cinema-de {
+    color: #ffffff;
+    white-space: pre-line;
+  }
+
+  .cinema-gloss {
+    margin-top: 4px;
+    white-space: pre-line;
+  }
+
+  .c-slot-0 { color: var(--yellow); }
+  .c-slot-1 { color: var(--cyan); }
+  .c-slot-2 { color: var(--mint); }
+  .c-sep { color: #b8b8b8; margin: 0 6px; }
+
+  .preview-nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 10px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .legend {
+    display: flex;
+    gap: 10px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  .legend span { display: inline-flex; align-items: center; gap: 4px; }
+  .swatch { width: 8px; height: 8px; border-radius: 3px; display: inline-block; }
+
+  /* Output Ready Card */
+  .result-box {
+    display: none;
+    margin-top: 14px;
+    padding: 14px;
+    border-radius: 11px;
+    border: 1px solid rgba(91, 227, 155, 0.38);
+    background: rgba(91, 227, 155, 0.06);
+  }
+
+  .result-box.active { display: block; }
+
+  .result-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ok);
+    margin-bottom: 4px;
+  }
+
+  .result-file {
+    font-size: 12px;
+    color: var(--text);
+    word-break: break-all;
+    margin-bottom: 8px;
+    font-family: Consolas, monospace;
+  }
+
+  .stat-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+
+  .stat-chip {
+    font-size: 11px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.07);
+    color: var(--muted);
+  }
+
+  .result-actions { display: flex; gap: 8px; }
+
+  /* Recent Outputs */
+  .recent-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 185px;
+    overflow-y: auto;
+  }
+
+  .recent-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 9px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    font-size: 12px;
+  }
+
+  .recent-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text);
+    font-weight: 500;
+  }
+
+  .recent-size { font-size: 11px; color: var(--dim); flex-shrink: 0; }
+  .recent-btns { display: flex; gap: 5px; flex-shrink: 0; }
+
+  /* Modal */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(4, 6, 10, 0.72);
+    backdrop-filter: blur(6px);
+    display: none;
+    place-items: center;
+    z-index: 50;
+    padding: 16px;
+  }
+
+  .modal-backdrop.open { display: grid; }
+
+  .modal {
+    width: 100%;
+    max-width: 470px;
+    background: #141926;
+    border: 1px solid var(--border-strong);
+    border-radius: 16px;
+    padding: 22px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+  }
+
+  .modal h2 { font-size: 16px; margin-bottom: 4px; }
+  .modal p.sub { font-size: 12.5px; color: var(--muted); margin-bottom: 16px; }
+
+  .field { margin-bottom: 14px; }
+  .field label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+
+  .input-row { display: flex; gap: 6px; }
+
+  input[type="text"], input[type="password"], select {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 9px;
+    border: 1px solid var(--border-strong);
+    background: #0d1018;
+    color: var(--text);
+    font-size: 13px;
+    outline: none;
+  }
+
+  input:focus, select:focus { border-color: var(--yellow); }
+
+  .key-feedback {
+    font-size: 12px;
+    margin-top: 8px;
+    min-height: 18px;
+  }
+  .key-feedback.ok { color: var(--ok); }
+  .key-feedback.err { color: var(--danger); }
+
+  .modal-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 18px;
+  }
+
+  .helper-link { color: var(--cyan); text-decoration: none; }
+  .helper-link:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <div class="brand-logo">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+        <rect x="2" y="4" width="20" height="16" rx="3" stroke="#FFE678" stroke-width="1.8"/>
+        <line x1="6" y1="13" x2="18" y2="13" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"/>
+        <line x1="7" y1="16.8" x2="11" y2="16.8" stroke="#FFE678" stroke-width="2" stroke-linecap="round"/>
+        <line x1="13" y1="16.8" x2="17" y2="16.8" stroke="#7CE8FF" stroke-width="2" stroke-linecap="round"/>
+      </svg>
+    </div>
+    <div>
+      <h1>SubGloss <span class="brand-tag">DE → FR</span></h1>
+      <div class="brand-sub">Zero-pause color-paired subtitles for VLC</div>
+    </div>
+  </div>
+  <div class="header-actions">
+    <button class="status-pill needs-key" id="apiStatusBtn" onclick="openSettings()">
+      <span class="dot" id="apiDot"></span>
+      <span id="apiStatusText">Set Gemini API Key</span>
+    </button>
+  </div>
+</header>
+
+<main>
+  <!-- LEFT: Inputs & Controls -->
+  <div>
+    <div class="card">
+      <div class="section-head">
+        <span class="section-title">1. Load Subtitles</span>
+        <button class="btn-ghost" onclick="refreshSources()" title="Refresh Sources folder">↻ Refresh Sources</button>
+      </div>
+
+      <div class="sources-bar" id="sourcesBar" style="display:none;">
+        <span class="sources-label">From <b>Sources\</b>:</span>
+        <div id="sourcesChips" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+      </div>
+
+      <div class="drop-grid">
+        <div class="dropzone de" id="dzDe" onclick="document.getElementById('fileDe').click()">
+          <button class="dz-clear" onclick="clearFile(event, 'de')" title="Remove">×</button>
+          <span class="badge">German · Required</span>
+          <div class="dz-title" id="deTitle">Drop German .srt</div>
+          <div class="dz-sub" id="deSub">or click to browse (drop both at once!)</div>
+          <div class="dz-meta" id="deMeta"></div>
+          <input type="file" id="fileDe" accept=".srt" multiple hidden />
+        </div>
+
+        <div class="dropzone fr" id="dzFr" onclick="document.getElementById('fileFr').click()">
+          <button class="dz-clear" onclick="clearFile(event, 'fr')" title="Remove">×</button>
+          <span class="badge">French · Optional</span>
+          <div class="dz-title" id="frTitle">Drop French .srt</div>
+          <div class="dz-sub" id="frSub">Improves context accuracy</div>
+          <div class="dz-meta" id="frMeta"></div>
+          <input type="file" id="fileFr" accept=".srt" multiple hidden />
+        </div>
+      </div>
+
+      <div class="control-group">
+        <div class="control-label">
+          <span>2. Subtitle Style</span>
+          <span id="modeHint" style="color:var(--yellow);font-weight:500;">Color-paired hard words only</span>
+        </div>
+        <div class="seg" id="modeSeg">
+          <button data-val="gloss" class="active">Fast Gloss <small>Zero-Pause · AI</small></button>
+          <button data-val="stacked">Full Stacked <small>Instant · No AI</small></button>
+          <button data-val="split">Top / Bottom <small>Instant · No AI</small></button>
+        </div>
+      </div>
+
+      <div class="inline-row">
+        <div id="levelGroup">
+          <div class="control-label"><span>Your German Level</span></div>
+          <div class="seg four" id="levelSeg">
+            <button data-val="A2">A2</button>
+            <button data-val="A2-B1" class="active">A2–B1</button>
+            <button data-val="B1">B1</button>
+            <button data-val="B2">B2</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="control-label"><span>Text Size</span></div>
+          <div class="seg" id="sizeSeg">
+            <button data-val="small">S</button>
+            <button data-val="medium" class="active">M</button>
+            <button data-val="large">L</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="generate-wrap">
+        <button class="btn-primary" id="generateBtn" disabled onclick="startGenerate()">
+          <span>Generate VLC Subtitles</span>
+        </button>
+
+        <div class="progress-box" id="progressBox">
+          <div class="progress-top">
+            <span id="progressMsg">Starting...</span>
+            <button class="btn-ghost" onclick="cancelJob()">Cancel</button>
+          </div>
+          <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+        </div>
+
+        <div class="alert" id="errorAlert">
+          <span id="errorText"></span>
+          <button class="btn-ghost" id="errorAction" style="display:none;" onclick="openSettings()">Set Key</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- RIGHT: Cinema Preview & Outputs -->
+  <div>
+    <div class="card">
+      <div class="section-head">
+        <span class="section-title" id="previewHeading">Live VLC Preview (Sample)</span>
+        <div class="legend" id="colorLegend">
+          <span><i class="swatch" style="background:var(--yellow)"></i>1st</span>
+          <span><i class="swatch" style="background:var(--cyan)"></i>2nd</span>
+          <span><i class="swatch" style="background:var(--mint)"></i>3rd</span>
+        </div>
+      </div>
+
+      <div class="cinema-screen">
+        <div class="cinema-top">
+          <span>VLC 16:9 Preview</span>
+          <span id="previewTs">00:00:58</span>
+        </div>
+        <div class="cinema-split-fr" id="cinemaSplitTop"></div>
+        <div class="cinema-sub-wrap" id="cinemaSubWrap">
+          <div class="cinema-de" id="cinemaDe"></div>
+          <div class="cinema-gloss" id="cinemaGloss"></div>
+        </div>
+      </div>
+
+      <div class="preview-nav">
+        <button class="btn-ghost" onclick="stepPreview(-1)">‹ Prev</button>
+        <span id="previewCounter">Sample 1 / 3</span>
+        <button class="btn-ghost" onclick="stepPreview(1)">Next ›</button>
+      </div>
+
+      <div class="result-box" id="resultBox">
+        <div class="result-title">✓ Subtitle Ready for VLC</div>
+        <div class="result-file" id="resultFile"></div>
+        <div class="stat-chips" id="resultStats"></div>
+        <div class="result-actions">
+          <button class="btn-secondary" style="flex:1;border-color:rgba(255,230,120,0.4);color:var(--yellow);" onclick="openOutputFolder(state.lastOutputName)">
+            Show in Folder (Drag to VLC)
+          </button>
+          <a class="btn-secondary" id="downloadLink" href="#">Download .ass</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="section-head">
+        <span class="section-title">Recent Output Folder</span>
+        <button class="btn-ghost" onclick="openOutputFolder()">Open Output\</button>
+      </div>
+      <div class="recent-list" id="recentList">
+        <div style="font-size:12px;color:var(--dim);padding:6px 2px;">No output files yet.</div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<!-- Settings Modal -->
+<div class="modal-backdrop" id="settingsModal" onclick="if(event.target===this) closeSettings()">
+  <div class="modal">
+    <h2>Gemini API Settings</h2>
+    <p class="sub">
+      Uses your free Google AI Studio key (0 Antigravity tokens).
+      Get a free key at <a class="helper-link" href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com</a>.
+    </p>
+
+    <div class="field">
+      <label for="apiKeyInput">Google AI Studio API Key</label>
+      <div class="input-row">
+        <input type="password" id="apiKeyInput" placeholder="Paste your AQ.... or AIza... key" autocomplete="off" />
+        <button class="btn-secondary" onclick="toggleKeyVis()" id="visBtn" style="padding:0 12px;">Show</button>
+      </div>
+      <div class="key-feedback" id="keyFeedback"></div>
+    </div>
+
+    <div class="field">
+      <label for="modelSelect">Gemini Model (Auto-discovered Free Flash Models)</label>
+      <select id="modelSelect">
+        <option value="">Auto (Best Free Flash)</option>
+      </select>
+    </div>
+
+    <div style="font-size:11.5px;color:var(--dim);line-height:1.45;">
+      Saved locally in <code style="color:var(--muted);">SubGloss\config.json</code> on your PC only.
+    </div>
+
+    <div class="modal-footer">
+      <button class="btn-ghost" onclick="closeSettings()">Close</button>
+      <button class="btn-primary" style="width:auto;padding:9px 16px;font-size:13px;" id="testKeyBtn" onclick="testAndSaveKey()">
+        Test & Save Key
+      </button>
+    </div>
+  </div>
+</div>
+
+<script>
+const SAMPLE_GLOSS = [
+  {
+    ts: "00:00:58",
+    segs: [
+      { t: "Diese ", slot: -1 }, { t: "Wunde", slot: 0 },
+      { t: " sieht nicht ", slot: -1 }, { t: "tödlich", slot: 1 }, { t: " aus.", slot: -1 }
+    ],
+    glosses: ["blessure", "mortelle"],
+    fullFr: "Cette blessure n'a pas l'air mortelle."
+  },
+  {
+    ts: "00:41:11",
+    segs: [
+      { t: "- ", slot: -1 }, { t: "Leg", slot: 0 }, { t: " die ", slot: -1 },
+      { t: "Waffe", slot: 1 }, { t: " ", slot: -1 }, { t: "weg", slot: 0 }, { t: "!\n- Nein.", slot: -1 }
+    ],
+    glosses: ["pose", "arme"],
+    fullFr: "- Pose l'arme !\n- Non."
+  },
+  {
+    ts: "00:01:06",
+    segs: [
+      { t: "- Das ", slot: -1 }, { t: "Zahnfleisch", slot: 0 },
+      { t: " ist ", slot: -1 }, { t: "bläulich", slot: 1 },
+      { t: ", die Augen sind blutend.\n- ", slot: -1 }, { t: "Erstickung", slot: 2 }, { t: ".", slot: -1 }
+    ],
+    glosses: ["gencives", "bleuâtre", "étouffement"],
+    fullFr: "- Les gencives sont livides, les yeux saignent.\n- Suffocation."
+  }
+];
+
+const state = {
+  deName: null, deText: "", deCount: 0,
+  frName: null, frText: "", frCount: 0,
+  mode: "gloss",
+  level: "A2-B1",
+  fontScale: "medium",
+  hasKey: false,
+  model: "",
+  jobId: null,
+  pollTimer: null,
+  lastOutputName: null,
+  previewItems: SAMPLE_GLOSS,
+  previewIsReal: false,
+  previewIdx: 0
+};
+
+function countSrtCues(text) {
+  const matches = text.match(/\d{2}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*\d{2}:\d{2}:\d{2}[,.]\d{3}/g);
+  return matches ? matches.length : 0;
+}
+
+function guessLang(filename, text) {
+  const low = filename.toLowerCase();
+  if (/(?:^|[._\-\s\[(])(de|deu|ger|german|deutsch)(?:$|[._\-\s\]])/.test(low)) return "de";
+  if (/(?:^|[._\-\s\[(])(fr|fra|fre|french)(?:$|[._\-\s\]])/.test(low)) return "fr";
+  const sample = text.slice(0, 3000).toLowerCase();
+  const deHits = (sample.match(/[äöüß]|\b(ich|nicht|und|der|die|das|wir|ist)\b/g) || []).length;
+  const frHits = (sample.match(/[éèêàç]|\b(je|pas|les|des|une|vous|nous|dans)\b/g) || []).length;
+  return deHits >= frHits ? "de" : "fr";
+}
+
+function setLoadedFile(slot, name, text, count) {
+  if (slot === "de") {
+    state.deName = name; state.deText = text; state.deCount = count ?? countSrtCues(text);
+    document.getElementById("dzDe").classList.add("loaded");
+    document.getElementById("deTitle").textContent = "German Loaded";
+    document.getElementById("deSub").textContent = name;
+    document.getElementById("deMeta").textContent = `${state.deCount} lines`;
+  } else {
+    state.frName = name; state.frText = text; state.frCount = count ?? countSrtCues(text);
+    document.getElementById("dzFr").classList.add("loaded");
+    document.getElementById("frTitle").textContent = "French Loaded";
+    document.getElementById("frSub").textContent = name;
+    document.getElementById("frMeta").textContent = `${state.frCount} lines`;
+  }
+  updateGenerateButton();
+}
+
+function clearFile(ev, slot) {
+  ev.stopPropagation();
+  if (slot === "de") {
+    state.deName = null; state.deText = ""; state.deCount = 0;
+    document.getElementById("dzDe").classList.remove("loaded");
+    document.getElementById("deTitle").textContent = "Drop German .srt";
+    document.getElementById("deSub").textContent = "or click to browse (drop both at once!)";
+    document.getElementById("deMeta").textContent = "";
+    document.getElementById("fileDe").value = "";
+  } else {
+    state.frName = null; state.frText = ""; state.frCount = 0;
+    document.getElementById("dzFr").classList.remove("loaded");
+    document.getElementById("frTitle").textContent = "Drop French .srt";
+    document.getElementById("frSub").textContent = "Improves context accuracy";
+    document.getElementById("frMeta").textContent = "";
+    document.getElementById("fileFr").value = "";
+  }
+  updateGenerateButton();
+}
+
+async function handleFiles(files, preferredSlot) {
+  const arr = Array.from(files).filter(f => f.name.toLowerCase().endsWith(".srt"));
+  if (!arr.length) return;
+  if (arr.length === 1) {
+    const text = await arr[0].text();
+    setLoadedFile(preferredSlot, arr[0].name, text);
+  } else {
+    for (const f of arr.slice(0, 2)) {
+      const text = await f.text();
+      const lang = guessLang(f.name, text);
+      setLoadedFile(lang, f.name, text);
+    }
+  }
+}
+
+["dzDe", "dzFr"].forEach(id => {
+  const el = document.getElementById(id);
+  const slot = id === "dzDe" ? "de" : "fr";
+  el.addEventListener("dragover", e => { e.preventDefault(); el.classList.add("dragover"); });
+  el.addEventListener("dragleave", () => el.classList.remove("dragover"));
+  el.addEventListener("drop", e => {
+    e.preventDefault();
+    el.classList.remove("dragover");
+    handleFiles(e.dataTransfer.files, slot);
+  });
+});
+
+document.getElementById("fileDe").addEventListener("change", e => handleFiles(e.target.files, "de"));
+document.getElementById("fileFr").addEventListener("change", e => handleFiles(e.target.files, "fr"));
+
+function bindSeg(containerId, onSelect) {
+  const el = document.getElementById(containerId);
+  el.querySelectorAll("button").forEach(btn => {
+    btn.addEventListener("click", () => {
+      el.querySelectorAll("button").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      onSelect(btn.dataset.val);
+    });
+  });
+}
+
+bindSeg("modeSeg", val => {
+  state.mode = val;
+  document.getElementById("levelGroup").style.opacity = val === "gloss" ? "1" : "0.35";
+  document.getElementById("levelGroup").style.pointerEvents = val === "gloss" ? "auto" : "none";
+  const hints = {
+    gloss: "Color-paired hard words only",
+    stacked: "Full German + full French at bottom",
+    split: "German at bottom · French at top"
+  };
+  document.getElementById("modeHint").textContent = hints[val];
+  document.getElementById("colorLegend").style.display = val === "gloss" ? "flex" : "none";
+  savePrefs();
+  updateGenerateButton();
+  renderPreview();
+});
+
+bindSeg("levelSeg", val => { state.level = val; savePrefs(); });
+bindSeg("sizeSeg", val => { state.fontScale = val; savePrefs(); renderPreview(); });
+
+function savePrefs() {
+  fetch("/api/config", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mode: state.mode, level: state.level, font_scale: state.fontScale })
+  }).catch(() => {});
+}
+
+function updateGenerateButton() {
+  const btn = document.getElementById("generateBtn");
+  const needFr = state.mode !== "gloss" && !state.frText;
+  btn.disabled = !state.deText || needFr || !!state.jobId;
+  if (!state.deText) btn.textContent = "Drop a German .srt to begin";
+  else if (needFr) btn.textContent = "Drop French .srt for Full Dual mode";
+  else btn.textContent = state.mode === "gloss" ? "Generate Fast-Gloss Subtitles" : "Generate Dual Subtitles (Instant)";
+}
+
+function renderPreview() {
+  const items = state.previewItems;
+  if (!items.length) return;
+  const item = items[state.previewIdx % items.length];
+  document.getElementById("previewTs").textContent = item.ts || "";
+  document.getElementById("previewCounter").textContent =
+    `${state.previewIsReal ? "Line" : "Sample"} ${state.previewIdx + 1} / ${items.length}`;
+  document.getElementById("previewHeading").textContent =
+    state.previewIsReal ? "Generated Episode Preview" : "Live VLC Preview (Sample)";
+
+  const sizes = { small: [15.5, 12.5], medium: [18, 14.5], large: [21, 17] }[state.fontScale] || [18, 14.5];
+  const deEl = document.getElementById("cinemaDe");
+  const glEl = document.getElementById("cinemaGloss");
+  const topEl = document.getElementById("cinemaSplitTop");
+  deEl.style.fontSize = sizes[0] + "px";
+  glEl.style.fontSize = sizes[1] + "px";
+  topEl.style.fontSize = sizes[1] + "px";
+  deEl.innerHTML = "";
+  glEl.innerHTML = "";
+  topEl.textContent = "";
+
+  if (state.mode === "gloss" || state.previewIsReal) {
+    if (state.mode === "split" && !state.previewIsReal) {
+      // handled below
+    }
+    if (state.mode === "gloss") {
+      for (const seg of item.segs) {
+        const span = document.createElement("span");
+        span.textContent = seg.t;
+        if (seg.slot >= 0) span.className = `c-slot-${seg.slot}`;
+        deEl.appendChild(span);
+      }
+      item.glosses.forEach((g, idx) => {
+        if (idx > 0) {
+          const sep = document.createElement("span");
+          sep.className = "c-sep";
+          sep.textContent = "·";
+          glEl.appendChild(sep);
+        }
+        const sp = document.createElement("span");
+        sp.className = `c-slot-${idx}`;
+        sp.textContent = g;
+        glEl.appendChild(sp);
+      });
+      return;
+    }
+  }
+
+  // Full Stacked or Split preview
+  const fullDe = item.segs.map(s => s.t).join("");
+  const fullFr = item.fullFr || item.glosses.join(" · ");
+  deEl.textContent = fullDe;
+  if (state.mode === "split") {
+    topEl.textContent = fullFr;
+  } else {
+    const sp = document.createElement("span");
+    sp.className = "c-slot-0";
+    sp.textContent = fullFr;
+    glEl.appendChild(sp);
+  }
+}
+
+function stepPreview(delta) {
+  const n = state.previewItems.length;
+  state.previewIdx = (state.previewIdx + delta + n) % n;
+  renderPreview();
+}
+
+function showError(msg, showKeyBtn = false) {
+  document.getElementById("errorText").textContent = msg;
+  document.getElementById("errorAction").style.display = showKeyBtn ? "inline-block" : "none";
+  document.getElementById("errorAlert").classList.add("active");
+}
+
+function hideError() {
+  document.getElementById("errorAlert").classList.remove("active");
+}
+
+async function startGenerate() {
+  hideError();
+  if (state.mode === "gloss" && !state.hasKey) {
+    showError("Please paste your free Google AI Studio API key first.", true);
+    openSettings();
+    return;
+  }
+
+  document.getElementById("resultBox").classList.remove("active");
+  document.getElementById("generateBtn").style.display = "none";
+  document.getElementById("progressBox").classList.add("active");
+  document.getElementById("progressFill").style.width = "4%";
+  document.getElementById("progressMsg").textContent = "Starting...";
+
+  try {
+    const res = await fetch("/api/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        de_name: state.deName,
+        de_text: state.deText,
+        fr_name: state.frName,
+        fr_text: state.frText,
+        mode: state.mode,
+        level: state.level,
+        font_scale: state.fontScale,
+        model: state.model
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Failed to start job");
+    state.jobId = data.job_id;
+    pollJob();
+  } catch (e) {
+    resetProgress();
+    showError(e.message);
+  }
+}
+
+async function pollJob() {
+  if (!state.jobId) return;
+  try {
+    const res = await fetch(`/api/job/${state.jobId}`);
+    const job = await res.json();
+    document.getElementById("progressFill").style.width = `${job.percent || 0}%`;
+    document.getElementById("progressMsg").textContent = job.message || "Working...";
+
+    if (job.status === "done") {
+      state.jobId = null;
+      resetProgress();
+      state.lastOutputName = job.output_name;
+      document.getElementById("resultFile").textContent = job.output_name;
+      document.getElementById("downloadLink").href = `/api/download/${encodeURIComponent(job.output_name)}`;
+
+      const statsEl = document.getElementById("resultStats");
+      statsEl.innerHTML = "";
+      const addChip = txt => {
+        const c = document.createElement("span");
+        c.className = "stat-chip";
+        c.textContent = txt;
+        statsEl.appendChild(c);
+      };
+      addChip(`${job.total_cues} total lines`);
+      if (job.stats && job.stats.counts) {
+        const ct = job.stats.counts;
+        addChip(`${ct[0] || 0} clean`);
+        addChip(`${ct[1] || 0} × 1 word`);
+        addChip(`${ct[2] || 0} × 2 words`);
+        addChip(`${ct[3] || 0} × 3 words`);
+      }
+      if (job.stats && job.stats.model) addChip(job.stats.model);
+      document.getElementById("resultBox").classList.add("active");
+
+      if (job.preview_cues && job.preview_cues.length) {
+        state.previewItems = job.preview_cues;
+        state.previewIsReal = true;
+        state.previewIdx = 0;
+        renderPreview();
+      }
+      refreshOutputs();
+      loadConfig();
+      return;
+    }
+
+    if (job.status === "error") {
+      state.jobId = null;
+      resetProgress();
+      showError(job.message || "Generation failed.", (job.message || "").toLowerCase().includes("api key"));
+      return;
+    }
+
+    state.pollTimer = setTimeout(pollJob, 800);
+  } catch (e) {
+    state.jobId = null;
+    resetProgress();
+    showError("Connection lost to local backend.");
+  }
+}
+
+async function cancelJob() {
+  if (!state.jobId) return;
+  await fetch(`/api/cancel/${state.jobId}`, { method: "POST" }).catch(() => {});
+}
+
+function resetProgress() {
+  clearTimeout(state.pollTimer);
+  document.getElementById("progressBox").classList.remove("active");
+  document.getElementById("generateBtn").style.display = "inline-flex";
+  updateGenerateButton();
+}
+
+async function refreshSources() {
+  try {
+    const res = await fetch("/api/sources");
+    const data = await res.json();
+    const bar = document.getElementById("sourcesBar");
+    const chips = document.getElementById("sourcesChips");
+    chips.innerHTML = "";
+    if (!data.pairs || !data.pairs.length) {
+      bar.style.display = "none";
+      return;
+    }
+    bar.style.display = "flex";
+    for (const pair of data.pairs) {
+      const btn = document.createElement("button");
+      btn.className = "source-chip";
+      btn.textContent = pair.label + (pair.fr_file ? " (DE+FR)" : " (DE)");
+      btn.title = `Load ${pair.de_file}` + (pair.fr_file ? ` + ${pair.fr_file}` : "");
+      btn.onclick = async () => {
+        const r = await fetch("/api/load-source", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ de_file: pair.de_file, fr_file: pair.fr_file })
+        });
+        const d = await r.json();
+        if (d.de_text) setLoadedFile("de", d.de_name, d.de_text, d.de_count);
+        if (d.fr_text) setLoadedFile("fr", d.fr_name, d.fr_text, d.fr_count);
+      };
+      chips.appendChild(btn);
+    }
+  } catch {}
+}
+
+async function refreshOutputs() {
+  try {
+    const res = await fetch("/api/outputs");
+    const data = await res.json();
+    const list = document.getElementById("recentList");
+    if (!data.files || !data.files.length) {
+      list.innerHTML = `<div style="font-size:12px;color:var(--dim);padding:6px 2px;">No output files yet.</div>`;
+      return;
+    }
+    list.innerHTML = "";
+    for (const f of data.files) {
+      const row = document.createElement("div");
+      row.className = "recent-item";
+      row.innerHTML = `
+        <div class="recent-name" title="${f.name}">${f.name}</div>
+        <div class="recent-btns">
+          <span class="recent-size">${f.size_kb} KB</span>
+          <button class="btn-ghost" style="padding:3px 8px;font-size:11px;">Folder</button>
+          <a class="btn-ghost" style="padding:3px 8px;font-size:11px;text-decoration:none;" href="/api/download/${encodeURIComponent(f.name)}">Save</a>
+        </div>`;
+      row.querySelector("button").onclick = () => openOutputFolder(f.name);
+      list.appendChild(row);
+    }
+  } catch {}
+}
+
+function openOutputFolder(filename) {
+  fetch("/api/open-folder", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ filename: filename || null })
+  }).catch(() => {});
+}
+
+/* Settings Modal */
+function openSettings() {
+  document.getElementById("settingsModal").classList.add("open");
+  document.getElementById("keyFeedback").textContent = "";
+}
+
+function closeSettings() {
+  const chosenModel = document.getElementById("modelSelect").value;
+  if (chosenModel !== state.model) {
+    state.model = chosenModel;
+    fetch("/api/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: chosenModel })
+    }).then(loadConfig).catch(() => {});
+  }
+  document.getElementById("settingsModal").classList.remove("open");
+}
+
+function toggleKeyVis() {
+  const inp = document.getElementById("apiKeyInput");
+  const btn = document.getElementById("visBtn");
+  const showing = inp.type === "text";
+  inp.type = showing ? "password" : "text";
+  btn.textContent = showing ? "Show" : "Hide";
+}
+
+function populateModels(models, selected) {
+  const sel = document.getElementById("modelSelect");
+  sel.innerHTML = `<option value="">Auto (Best Free Flash)</option>`;
+  for (const m of models) {
+    const opt = document.createElement("option");
+    opt.value = m.id;
+    opt.textContent = `${m.recommended ? "★ " : ""}${m.id}`;
+    if (m.id === selected) opt.selected = true;
+    sel.appendChild(opt);
+  }
+}
+
+async function testAndSaveKey() {
+  const btn = document.getElementById("testKeyBtn");
+  const fb = document.getElementById("keyFeedback");
+  const rawKey = document.getElementById("apiKeyInput").value.trim();
+  btn.disabled = true;
+  btn.textContent = "Testing...";
+  fb.className = "key-feedback";
+  fb.textContent = "Checking key & loading available Flash models...";
+
+  try {
+    const res = await fetch("/api/test-key", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ api_key: rawKey })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || "Key test failed");
+    populateModels(data.models || [], data.selected_model);
+    state.model = data.selected_model || "";
+    state.hasKey = true;
+    document.getElementById("apiKeyInput").value = "";
+    document.getElementById("apiKeyInput").placeholder = `Saved (${data.masked_key}) — paste new key to replace`;
+    fb.className = "key-feedback ok";
+    fb.textContent = `✓ Connected! Auto-selected ${data.selected_model} (${(data.models || []).length} models available).`;
+    await loadConfig();
+  } catch (e) {
+    fb.className = "key-feedback err";
+    fb.textContent = e.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Test & Save Key";
+  }
+}
+
+async function loadConfig() {
+  try {
+    const res = await fetch("/api/config");
+    const cfg = await res.json();
+    state.hasKey = cfg.has_key;
+    state.model = cfg.model || "";
+    state.mode = cfg.mode || "gloss";
+    state.level = cfg.level || "A2-B1";
+    state.fontScale = cfg.font_scale || "medium";
+
+    const pill = document.getElementById("apiStatusBtn");
+    const dot = document.getElementById("apiDot");
+    const txt = document.getElementById("apiStatusText");
+    if (cfg.has_key) {
+      pill.classList.remove("needs-key");
+      dot.classList.add("ok");
+      txt.textContent = cfg.model ? `API Ready · ${cfg.model}` : "API Ready · Auto Flash";
+      document.getElementById("apiKeyInput").placeholder = `Saved (${cfg.masked_key}) — paste new key to replace`;
+      if (cfg.model) {
+        const sel = document.getElementById("modelSelect");
+        if (!Array.from(sel.options).some(o => o.value === cfg.model)) {
+          const opt = document.createElement("option");
+          opt.value = cfg.model;
+          opt.textContent = `★ ${cfg.model}`;
+          opt.selected = true;
+          sel.appendChild(opt);
+        } else {
+          sel.value = cfg.model;
+        }
+      }
+    } else {
+      pill.classList.add("needs-key");
+      dot.classList.remove("ok");
+      txt.textContent = "Set Gemini API Key";
+    }
+
+    // Sync active buttons
+    [["modeSeg", state.mode], ["levelSeg", state.level], ["sizeSeg", state.fontScale]].forEach(([id, v]) => {
+      document.getElementById(id).querySelectorAll("button").forEach(b => {
+        b.classList.toggle("active", b.dataset.val === v);
+      });
+    });
+    document.getElementById("levelGroup").style.opacity = state.mode === "gloss" ? "1" : "0.35";
+    document.getElementById("levelGroup").style.pointerEvents = state.mode === "gloss" ? "auto" : "none";
+    updateGenerateButton();
+    renderPreview();
+  } catch {}
+}
+
+// Keep backend alive while window is open
+setInterval(() => fetch("/api/ping", { method: "POST" }).catch(() => {}), 5000);
+
+loadConfig();
+refreshSources();
+refreshOutputs();
+</script>
+</body>
+</html>
