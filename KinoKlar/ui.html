@@ -3,7 +3,11 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>SubGloss — German to French Dual Subtitles</title>
+<title>KinoKlar — by Gilbert</title>
+<link rel="icon" type="image/x-icon" href="/favicon.ico" />
+<link rel="icon" type="image/png" sizes="256x256" href="/assets/kinoklar_256.png" />
+<link rel="manifest" href="/manifest.json" />
+<meta name="theme-color" content="#0b0d13" />
 <style>
   :root {
     --bg: #0b0d13;
@@ -33,6 +37,8 @@
                 var(--bg);
     color: var(--text);
     min-height: 100vh;
+    display: flex;
+    flex-direction: column;
     line-height: 1.45;
     -webkit-font-smoothing: antialiased;
     user-select: none;
@@ -43,9 +49,9 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 16px 24px;
+    padding: 14px 24px;
     border-bottom: 1px solid var(--border);
-    background: rgba(11, 13, 19, 0.78);
+    background: rgba(11, 13, 19, 0.82);
     backdrop-filter: blur(12px);
     position: sticky;
     top: 0;
@@ -55,22 +61,27 @@
   .brand {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 13px;
   }
 
   .brand-logo {
-    width: 36px;
-    height: 36px;
+    width: 40px;
+    height: 40px;
     border-radius: 10px;
-    background: linear-gradient(135deg, #1f273a, #121723);
-    border: 1px solid rgba(255, 230, 120, 0.3);
-    display: grid;
-    place-items: center;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+    overflow: hidden;
+    flex-shrink: 0;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.55), 0 0 18px rgba(255, 230, 120, 0.12);
+  }
+
+  .brand-logo img {
+    width: 100%;
+    height: 100%;
+    display: block;
+    object-fit: cover;
   }
 
   .brand h1 {
-    font-size: 17px;
+    font-size: 18px;
     font-weight: 700;
     letter-spacing: -0.02em;
     display: flex;
@@ -79,19 +90,28 @@
   }
 
   .brand-tag {
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 600;
     color: var(--yellow);
     background: rgba(255, 230, 120, 0.1);
-    border: 1px solid rgba(255, 230, 120, 0.22);
+    border: 1px solid rgba(255, 230, 120, 0.24);
     padding: 2px 8px;
     border-radius: 999px;
-    letter-spacing: 0.02em;
+    letter-spacing: 0.03em;
   }
 
   .brand-sub {
     font-size: 12px;
     color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .by-gilbert {
+    color: var(--cyan);
+    font-weight: 600;
+    letter-spacing: 0.01em;
   }
 
   .header-actions {
@@ -140,13 +160,15 @@
 
   /* Main layout */
   main {
+    width: 100%;
     max-width: 1120px;
     margin: 0 auto;
-    padding: 20px 24px 28px;
+    padding: 20px 24px 18px;
     display: grid;
     grid-template-columns: 1.04fr 0.96fr;
     gap: 20px;
     align-items: start;
+    flex: 1;
   }
 
   @media (max-width: 860px) {
@@ -603,7 +625,7 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    max-height: 185px;
+    max-height: 175px;
     overflow-y: auto;
   }
 
@@ -629,6 +651,59 @@
 
   .recent-size { font-size: 11px; color: var(--dim); flex-shrink: 0; }
   .recent-btns { display: flex; gap: 5px; flex-shrink: 0; }
+
+  /* Artist Signature Footer */
+  footer.signature-bar {
+    border-top: 1px solid var(--border);
+    padding: 11px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--muted);
+    background: rgba(11, 13, 19, 0.65);
+  }
+
+  .sig-left {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+
+  .sig-left img {
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    display: block;
+  }
+
+  .sig-author {
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .sig-author span {
+    background: linear-gradient(90deg, var(--yellow), var(--cyan));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    font-weight: 700;
+  }
+
+  .sig-link {
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 11.5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    transition: all 0.15s;
+  }
+
+  .sig-link:hover {
+    color: var(--text);
+    border-color: var(--border-strong);
+    background: rgba(255, 255, 255, 0.04);
+  }
 
   /* Modal */
   .modal-backdrop {
@@ -685,9 +760,15 @@
 
   .modal-footer {
     display: flex;
-    justify-content: flex-end;
+    justify-content: space-between;
+    align-items: center;
     gap: 8px;
     margin-top: 18px;
+  }
+
+  .modal-sig {
+    font-size: 11px;
+    color: var(--dim);
   }
 
   .helper-link { color: var(--cyan); text-decoration: none; }
@@ -699,16 +780,15 @@
 <header>
   <div class="brand">
     <div class="brand-logo">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-        <rect x="2" y="4" width="20" height="16" rx="3" stroke="#FFE678" stroke-width="1.8"/>
-        <line x1="6" y1="13" x2="18" y2="13" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"/>
-        <line x1="7" y1="16.8" x2="11" y2="16.8" stroke="#FFE678" stroke-width="2" stroke-linecap="round"/>
-        <line x1="13" y1="16.8" x2="17" y2="16.8" stroke="#7CE8FF" stroke-width="2" stroke-linecap="round"/>
-      </svg>
+      <img src="/assets/kinoklar_256.png" alt="KinoKlar Logo" />
     </div>
     <div>
-      <h1>SubGloss <span class="brand-tag">DE → FR</span></h1>
-      <div class="brand-sub">Zero-pause color-paired subtitles for VLC</div>
+      <h1>KinoKlar <span class="brand-tag">DE → FR</span></h1>
+      <div class="brand-sub">
+        <span>Zero-pause subtitles for VLC</span>
+        <span>·</span>
+        <span class="by-gilbert">by Gilbert</span>
+      </div>
     </div>
   </div>
   <div class="header-actions">
@@ -821,7 +901,7 @@
 
       <div class="cinema-screen">
         <div class="cinema-top">
-          <span>VLC 16:9 Preview</span>
+          <span>KinoKlar · VLC 16:9 Preview</span>
           <span id="previewTs">00:00:58</span>
         </div>
         <div class="cinema-split-fr" id="cinemaSplitTop"></div>
@@ -862,6 +942,16 @@
   </div>
 </main>
 
+<footer class="signature-bar">
+  <div class="sig-left">
+    <img src="/assets/kinoklar_256.png" alt="" />
+    <span class="sig-author">KinoKlar — Crafted by <span>Gilbert</span></span>
+  </div>
+  <a class="sig-link" href="https://github.com/gilbert-sudo/German-French-subtitles-combinator" target="_blank">
+    github.com/gilbert-sudo
+  </a>
+</footer>
+
 <!-- Settings Modal -->
 <div class="modal-backdrop" id="settingsModal" onclick="if(event.target===this) closeSettings()">
   <div class="modal">
@@ -888,14 +978,17 @@
     </div>
 
     <div style="font-size:11.5px;color:var(--dim);line-height:1.45;">
-      Saved locally in <code style="color:var(--muted);">SubGloss\config.json</code> on your PC only.
+      Saved locally in <code style="color:var(--muted);">KinoKlar\config.json</code> on your PC only.
     </div>
 
     <div class="modal-footer">
-      <button class="btn-ghost" onclick="closeSettings()">Close</button>
-      <button class="btn-primary" style="width:auto;padding:9px 16px;font-size:13px;" id="testKeyBtn" onclick="testAndSaveKey()">
-        Test & Save Key
-      </button>
+      <span class="modal-sig">KinoKlar · by Gilbert</span>
+      <div style="display:flex;gap:8px;">
+        <button class="btn-ghost" onclick="closeSettings()">Close</button>
+        <button class="btn-primary" style="width:auto;padding:9px 16px;font-size:13px;" id="testKeyBtn" onclick="testAndSaveKey()">
+          Test & Save Key
+        </button>
+      </div>
     </div>
   </div>
 </div>
@@ -1098,34 +1191,28 @@ function renderPreview() {
   glEl.innerHTML = "";
   topEl.textContent = "";
 
-  if (state.mode === "gloss" || state.previewIsReal) {
-    if (state.mode === "split" && !state.previewIsReal) {
-      // handled below
+  if (state.mode === "gloss") {
+    for (const seg of item.segs) {
+      const span = document.createElement("span");
+      span.textContent = seg.t;
+      if (seg.slot >= 0) span.className = `c-slot-${seg.slot}`;
+      deEl.appendChild(span);
     }
-    if (state.mode === "gloss") {
-      for (const seg of item.segs) {
-        const span = document.createElement("span");
-        span.textContent = seg.t;
-        if (seg.slot >= 0) span.className = `c-slot-${seg.slot}`;
-        deEl.appendChild(span);
+    item.glosses.forEach((g, idx) => {
+      if (idx > 0) {
+        const sep = document.createElement("span");
+        sep.className = "c-sep";
+        sep.textContent = "·";
+        glEl.appendChild(sep);
       }
-      item.glosses.forEach((g, idx) => {
-        if (idx > 0) {
-          const sep = document.createElement("span");
-          sep.className = "c-sep";
-          sep.textContent = "·";
-          glEl.appendChild(sep);
-        }
-        const sp = document.createElement("span");
-        sp.className = `c-slot-${idx}`;
-        sp.textContent = g;
-        glEl.appendChild(sp);
-      });
-      return;
-    }
+      const sp = document.createElement("span");
+      sp.className = `c-slot-${idx}`;
+      sp.textContent = g;
+      glEl.appendChild(sp);
+    });
+    return;
   }
 
-  // Full Stacked or Split preview
   const fullDe = item.segs.map(s => s.t).join("");
   const fullFr = item.fullFr || item.glosses.join(" · ");
   deEl.textContent = fullDe;
@@ -1284,6 +1371,7 @@ async function refreshSources() {
       btn.textContent = pair.label + (pair.fr_file ? " (DE+FR)" : " (DE)");
       btn.title = `Load ${pair.de_file}` + (pair.fr_file ? ` + ${pair.fr_file}` : "");
       btn.onclick = async () => {
+        hideError();
         const r = await fetch("/api/load-source", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -1332,7 +1420,6 @@ function openOutputFolder(filename) {
   }).catch(() => {});
 }
 
-/* Settings Modal */
 function openSettings() {
   document.getElementById("settingsModal").classList.add("open");
   document.getElementById("keyFeedback").textContent = "";
@@ -1441,7 +1528,6 @@ async function loadConfig() {
       txt.textContent = "Set Gemini API Key";
     }
 
-    // Sync active buttons
     [["modeSeg", state.mode], ["levelSeg", state.level], ["sizeSeg", state.fontScale]].forEach(([id, v]) => {
       document.getElementById(id).querySelectorAll("button").forEach(b => {
         b.classList.toggle("active", b.dataset.val === v);
@@ -1454,7 +1540,6 @@ async function loadConfig() {
   } catch {}
 }
 
-// Keep backend alive while window is open
 setInterval(() => fetch("/api/ping", { method: "POST" }).catch(() => {}), 5000);
 
 loadConfig();
