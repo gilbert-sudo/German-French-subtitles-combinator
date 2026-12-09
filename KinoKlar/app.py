@@ -1,5 +1,7 @@
+import base64
 import ctypes
 from ctypes import wintypes
+import html
 import json
 import math
 import os
@@ -22,6 +24,7 @@ APP_AUTHOR = "Gilbert"
 APP_DIR = Path(__file__).resolve().parent
 ASSETS_DIR = APP_DIR / "assets"
 SUBTITLES_ROOT = APP_DIR.parent
+RULES_PATH = SUBTITLES_ROOT / "DUAL_SUBTITLE_RULES.md"
 DEFAULT_SOURCES_DIR = SUBTITLES_ROOT / "Sources"
 DEFAULT_OUTPUT_DIR = SUBTITLES_ROOT / "Output"
 CONFIG_PATH = APP_DIR / "config.json"
@@ -31,7 +34,15 @@ ICON_PNG_256 = ASSETS_DIR / "kinoklar_256.png"
 ICON_PNG_512 = ASSETS_DIR / "kinoklar_logo.png"
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
-MAX_CUES_PER_CHUNK = 220
+MAX_CUES_PER_CHUNK = 90
+MAX_OUTPUT_TOKENS = 65536
+
+SAFETY_SETTINGS_NONE = [
+    {"category": "HARM_CATEGORY_HARASSMENT", "threshold": "BLOCK_NONE"},
+    {"category": "HARM_CATEGORY_HATE_SPEECH", "threshold": "BLOCK_NONE"},
+    {"category": "HARM_CATEGORY_SEXUALLY_EXPLICIT", "threshold": "BLOCK_NONE"},
+    {"category": "HARM_CATEGORY_DANGEROUS_CONTENT", "threshold": "BLOCK_NONE"},
+]
 
 # ASS BGR hex colors (high contrast on dark outline)
 SLOT_COLORS = [
@@ -110,29 +121,60 @@ def mask_key(key: str) -> str:
     return f"{key[:6]}••••••{key[-4:]}"
 
 
-def decode_bytes_smart(raw: bytes) -> str:
+def decode_bytes_smart_with_info(raw: bytes) -> tuple:
+    if raw.startswith(b"\xff\xfe") or raw.startswith(b"\xfe\xff"):
+        try:
+            return raw.decode("utf-16"), "utf-16"
+        except UnicodeDecodeError:
+            pass
     for enc in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
         try:
-            return raw.decode(enc)
+            return raw.decode(enc), enc
         except UnicodeDecodeError:
             continue
-    return raw.decode("utf-8", errors="replace")
+    return raw.decode("utf-8", errors="replace"), "utf-8 (lossy)"
+
+
+def decode_bytes_smart(raw: bytes) -> str:
+    text, _ = decode_bytes_smart_with_info(raw)
+    return text
 
 
 def clean_srt_line(line: str) -> str:
+    line = line.replace("\xa0", " ").replace("\u200b", "").replace("\ufeff", "")
+    line = html.unescape(line)
     line = re.sub(r"<[^>]+>", "", line)
     line = re.sub(r"\{\\[^}]+\}", "", line)
     line = line.replace("{", "｛").replace("}", "｝")
+    line = re.sub(r"[ \t]{2,}", " ", line)
     return line.strip()
 
 
+def normalize_srt_ts(raw_ts: str) -> str:
+    parts = re.split(r"[:,.]", raw_ts.strip())
+    h, m, s = int(parts[0]), int(parts[1]), int(parts[2])
+    ms_str = parts[3] if len(parts) > 3 else "0"
+    ms = int(ms_str.ljust(3, "0")[:3])
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
 def ts_to_ms(t: str) -> int:
-    h, m, s, ms = map(int, re.split(r"[:,]", t))
+    h, m, s, ms = map(int, re.split(r"[:,.]", t))
     return ((h * 3600 + m * 60 + s) * 1000) + ms
 
 
+def ms_to_mmss(ms: int) -> str:
+    total_s = max(0, int(ms // 1000))
+    h = total_s // 3600
+    m = (total_s % 3600) // 60
+    s = total_s % 60
+    if h > 0:
+        return f"{h}:{m:02d}:{s:02d}"
+    return f"{m:02d}:{s:02d}"
+
+
 def srt_ts_to_ass(t: str) -> str:
-    h, m, s, ms = map(int, re.split(r"[:,]", t))
+    h, m, s, ms = map(int, re.split(r"[:,.]", t))
     total_cs = round((h * 3600 + m * 60 + s) * 100 + ms / 10)
     cs = total_cs % 100
     total_s = total_cs // 100
@@ -143,44 +185,63 @@ def srt_ts_to_ass(t: str) -> str:
     return f"{hour}:{minute:02d}:{sec:02d}.{cs:02d}"
 
 
+TS_LINE_RE = re.compile(
+    r"^\s*(\d{1,2}:\d{2}:\d{2}[,.]\d{1,3})\s*-->\s*(\d{1,2}:\d{2}:\d{2}[,.]\d{1,3})"
+)
+
+
 def parse_srt_text(text: str):
+    """Robust line-based SRT/WebVTT parser tolerant of missing blank lines, 1-digit hours, and HTML entities."""
     text = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
-    blocks = re.split(r"\n\s*\n", text.strip())
+    raw_lines = text.split("\n")
+    ts_positions = []
+    for idx, line in enumerate(raw_lines):
+        m = TS_LINE_RE.match(line)
+        if m:
+            ts_positions.append((idx, normalize_srt_ts(m.group(1)), normalize_srt_ts(m.group(2))))
+
     cues = []
-    ts_re = re.compile(r"^\d{2}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*\d{2}:\d{2}:\d{2}[,.]\d{3}")
     seq = 1
-    for b in blocks:
-        lines = [l.strip() for l in b.split("\n") if l.strip()]
-        if len(lines) < 2:
-            continue
-        ts_idx = None
-        for i, l in enumerate(lines[:2]):
-            if ts_re.match(l):
-                ts_idx = i
-                break
-        if ts_idx is None:
-            continue
-        ts_raw = lines[ts_idx].replace(".", ",")
-        m = re.match(r"^(\d{2}:\d{2}:\d{2},\d{3})\s*-->\s*(\d{2}:\d{2}:\d{2},\d{3})", ts_raw)
-        if not m:
-            continue
-        start_s, end_s = m.group(1), m.group(2)
-        body = [clean_srt_line(l) for l in lines[ts_idx + 1 :]]
-        body = [l for l in body if l]
+    for i, (ts_idx, start_s, end_s) in enumerate(ts_positions):
+        next_ts_idx = ts_positions[i + 1][0] if i + 1 < len(ts_positions) else len(raw_lines)
+        body_end = next_ts_idx
+        # Strip blank lines and the numeric cue index right before the next timestamp
+        if i + 1 < len(ts_positions):
+            while body_end > ts_idx + 1 and not raw_lines[body_end - 1].strip():
+                body_end -= 1
+            if body_end > ts_idx + 1 and re.match(r"^\d+$", raw_lines[body_end - 1].strip()):
+                body_end -= 1
+        body = []
+        for raw_l in raw_lines[ts_idx + 1 : body_end]:
+            cleaned = clean_srt_line(raw_l)
+            if cleaned:
+                body.append(cleaned)
         if not body:
             continue
+        start_ms = ts_to_ms(start_s)
+        end_ms = max(start_ms, ts_to_ms(end_s))
         cues.append(
             {
                 "id": seq,
                 "start": start_s,
                 "end": end_s,
-                "start_ms": ts_to_ms(start_s),
-                "end_ms": ts_to_ms(end_s),
+                "start_ms": start_ms,
+                "end_ms": end_ms,
                 "lines": body,
             }
         )
         seq += 1
     return cues
+
+
+def detect_lang_from_cues(cues) -> tuple:
+    sample = " ".join(" ".join(c["lines"]) for c in cues[:80]).lower()
+    words = re.findall(r"[a-zäöüßéèêàçœùîô]+", sample)
+    de_score = sum(1 for w in words if w in DE_MARKERS) + sum(1 for ch in sample if ch in "äöüß") * 2
+    fr_score = sum(1 for w in words if w in FR_MARKERS) + sum(1 for ch in sample if ch in "éèêàçœù") * 2
+    if de_score == 0 and fr_score == 0:
+        return "unknown", 0, 0
+    return ("de" if de_score >= fr_score else "fr"), de_score, fr_score
 
 
 def detect_lang_from_file(path: Path) -> str:
@@ -189,12 +250,9 @@ def detect_lang_from_file(path: Path) -> str:
         return "de"
     if re.search(r"(?:^|[._\-\s\[(])(fr|fra|fre|french|français|francais)(?:$|[._\-\s\])])", name):
         return "fr"
-    cues = parse_srt_text(decode_bytes_smart(path.read_bytes()))[:60]
-    sample = " ".join(" ".join(c["lines"]) for c in cues).lower()
-    words = re.findall(r"[a-zäöüßéèêàç]+", sample)
-    de_score = sum(1 for w in words if w in DE_MARKERS) + sum(1 for ch in sample if ch in "äöüß") * 2
-    fr_score = sum(1 for w in words if w in FR_MARKERS) + sum(1 for ch in sample if ch in "éèêàç") * 2
-    return "de" if de_score >= fr_score else "fr"
+    cues = parse_srt_text(decode_bytes_smart(path.read_bytes()))
+    lang, _, _ = detect_lang_from_cues(cues)
+    return "de" if lang != "fr" else "fr"
 
 
 def base_episode_stem(filename: str) -> str:
@@ -207,46 +265,129 @@ def align_french_reference(de_cues, fr_cues):
     if not fr_cues:
         return ["" for _ in de_cues]
     if len(de_cues) == len(fr_cues) and all(
-        abs(a["start_ms"] - b["start_ms"]) <= 150 for a, b in zip(de_cues[:20], fr_cues[:20])
+        abs(a["start_ms"] - b["start_ms"]) <= 200 for a, b in zip(de_cues, fr_cues)
     ):
         return [" / ".join(c["lines"]) for c in fr_cues]
 
+    fr_sorted = sorted(fr_cues, key=lambda c: c["start_ms"])
     refs = []
     j = 0
-    n = len(fr_cues)
+    n = len(fr_sorted)
     for d in de_cues:
         ds, de_end = d["start_ms"], d["end_ms"]
-        while j < n and fr_cues[j]["end_ms"] < ds - 400:
+        while j < n and fr_sorted[j]["end_ms"] < ds - 450:
             j += 1
-        matched = []
+        candidates = []
         k = j
-        while k < n and fr_cues[k]["start_ms"] <= de_end + 400:
-            ov = min(de_end, fr_cues[k]["end_ms"]) - max(ds, fr_cues[k]["start_ms"])
-            if ov > 0 or abs(fr_cues[k]["start_ms"] - ds) <= 350:
-                matched.append(" / ".join(fr_cues[k]["lines"]))
+        while k < n and fr_sorted[k]["start_ms"] <= de_end + 450:
+            ov = min(de_end, fr_sorted[k]["end_ms"]) - max(ds, fr_sorted[k]["start_ms"])
+            dist = abs(fr_sorted[k]["start_ms"] - ds)
+            if ov > 0 or dist <= 350:
+                candidates.append((ov, -dist, fr_sorted[k]["start_ms"], " / ".join(fr_sorted[k]["lines"])))
             k += 1
-        refs.append(" | ".join(matched[:2]))
+        if candidates:
+            # Take top 2 overlapping cues, ordered chronologically
+            top = sorted(candidates, key=lambda x: (x[0], x[1]), reverse=True)[:2]
+            top.sort(key=lambda x: x[2])
+            refs.append(" | ".join(x[3] for x in top))
+        else:
+            refs.append("")
     return refs
+
+
+def inspect_subtitles(de_text: str, fr_text: str = "", de_encoding: str = "utf-8", fr_encoding: str = "") -> dict:
+    de_cues = parse_srt_text(de_text) if de_text.strip() else []
+    fr_cues = parse_srt_text(fr_text) if fr_text.strip() else []
+    fr_refs = align_french_reference(de_cues, fr_cues) if (de_cues and fr_cues) else []
+
+    warnings = []
+    if not de_cues:
+        warnings.append("No valid German subtitle cues found in file.")
+
+    if "\ufffd" in de_text:
+        warnings.append("German file contains corrupted characters () — check source encoding.")
+    if fr_text and "\ufffd" in fr_text:
+        warnings.append("French file contains corrupted characters () — check source encoding.")
+
+    de_lang, de_s_de, de_s_fr = detect_lang_from_cues(de_cues) if de_cues else ("unknown", 0, 0)
+    if de_cues and de_lang == "fr" and de_s_fr > de_s_de * 1.5:
+        warnings.append("German file looks like French text — check if DE and FR files were swapped.")
+
+    fr_lang = None
+    if fr_cues:
+        fr_lang, fr_s_de, fr_s_fr = detect_lang_from_cues(fr_cues)
+        if fr_lang == "de" and fr_s_de > fr_s_fr * 1.5:
+            warnings.append("French reference looks like German text — check if DE and FR files were swapped.")
+
+    aligned_count = sum(1 for r in fr_refs if r) if fr_cues else 0
+    aligned_pct = round((aligned_count / len(de_cues)) * 100, 1) if (de_cues and fr_cues) else None
+    if aligned_pct is not None and aligned_pct < 75:
+        warnings.append(
+            f"Only {aligned_pct:.0f}% of German cues matched French timestamps — check subtitle sync."
+        )
+
+    duration_ms = max((c["end_ms"] for c in de_cues), default=0)
+    n_chunks = max(1, math.ceil(len(de_cues) / MAX_CUES_PER_CHUNK)) if de_cues else 0
+
+    return {
+        "de_count": len(de_cues),
+        "fr_count": len(fr_cues),
+        "duration_ms": duration_ms,
+        "duration_str": ms_to_mmss(duration_ms),
+        "de_encoding": de_encoding,
+        "fr_encoding": fr_encoding or None,
+        "de_lang": de_lang,
+        "fr_lang": fr_lang,
+        "aligned_count": aligned_count,
+        "aligned_pct": aligned_pct,
+        "estimated_chunks": n_chunks,
+        "warnings": warnings,
+    }
 
 
 def score_model_for_free_flash(model_id: str) -> tuple:
     low = model_id.lower()
-    bad = ("tts", "image", "audio", "video", "embed", "aqa", "imagen", "veo", "robotics", "computer", "live", "nano")
+    bad = (
+        "tts",
+        "image",
+        "audio",
+        "video",
+        "embed",
+        "aqa",
+        "imagen",
+        "veo",
+        "robotics",
+        "computer",
+        "live",
+        "nano",
+    )
     if any(b in low for b in bad):
-        return (99, low)
-    ver_nums = [int(x) for x in re.findall(r"\d+", low)]
-    ver_sort = tuple(-v for v in ver_nums[:2]) if ver_nums else (0, 0)
-    if "flash" in low and "lite" not in low and "exp" not in low:
-        return (1, ver_sort, low)
+        return (99, (0, 0), 1, low)
+
+    m_ver = re.search(r"(?:gemini|omni)-(\d+)(?:\.(\d+))?", low)
+    if m_ver:
+        major = int(m_ver.group(1))
+        minor = int(m_ver.group(2) or 0)
+        ver_sort = (-major, -minor)
+    else:
+        ver_sort = (0, 0)
+
+    is_preview = 1 if ("preview" in low or "exp" in low) else 0
+    is_legacy = 1 if (m_ver and int(m_ver.group(1)) <= 2) else 0
+
+    if "flash" in low and "lite" not in low and "omni" not in low:
+        tier = 1 if not is_legacy else 4
+        if "latest" in low and not m_ver:
+            tier = 2
+        return (tier, ver_sort, is_preview, low)
     if "flash-lite" in low or ("flash" in low and "lite" in low):
-        return (2, ver_sort, low)
-    if "hydrogen" in low:
-        return (3, ver_sort, low)
-    if "flash" in low:
-        return (4, ver_sort, low)
+        tier = 3 if not is_legacy else 5
+        return (tier, ver_sort, is_preview, low)
+    if "omni" in low and "flash" in low:
+        return (4, ver_sort, is_preview, low)
     if "gemini" in low:
-        return (6, ver_sort, low)
-    return (10, ver_sort, low)
+        return (6, ver_sort, is_preview, low)
+    return (10, ver_sort, is_preview, low)
 
 
 def gemini_list_models(api_key: str):
@@ -269,6 +410,8 @@ def gemini_list_models(api_key: str):
                 "id": short_id,
                 "displayName": m.get("displayName", short_id),
                 "recommended": score[0] <= 3,
+                "outputTokenLimit": m.get("outputTokenLimit", 8192),
+                "thinking": bool(m.get("thinking")),
                 "_score": score,
             }
         )
@@ -278,48 +421,130 @@ def gemini_list_models(api_key: str):
     return models
 
 
-def build_system_prompt(level: str) -> str:
-    lvl_desc = LEVEL_GUIDANCE.get(level, LEVEL_GUIDANCE["A2-B1"])
-    return f"""You are a German-to-French language teacher creating ultra-fast, zero-pause "hard-word gloss" subtitles for a French speaker learning German who watches movies/shows at normal speed without pausing.
-
-{lvl_desc}
+FALLBACK_RULES_TEXT = """You are a German-to-French language teacher creating ultra-fast, zero-pause "hard-word gloss" subtitles for a French speaker learning German (level: A2–B1) who watches movies/shows at normal speed without pausing.
 
 ## Input Format
 Each line is one subtitle cue:
 `ID | German text` or `ID | German text || French reference`
-(A `/` marks a subtitle line break.)
+(A `/` inside the text marks a subtitle line break.)
+
+## Your Task
+For EVERY cue in the file, pick **0 to 3** hard or useful German words, separable verbs, or short idioms and provide an ultra-short French meaning in context.
 
 ## Output Format (STRICT)
 Return ONLY plain text lines (no intro, no summary, no comments):
-- One line per glossed cue:
+- Emit **one line per glossed cue** using this exact format:
   `ID | exact_German_span = short French ; exact_German_span_2 = short French`
-- OMIT easy cues completely (do not output a line for 0-gloss cues).
-- Split separable verbs: join both separated parts with `+` so they share the same color:
+- **OMIT easy cues completely** (if a cue needs 0 glosses, do NOT output a line for it).
+- **Split separable verbs:** join the two separated pieces with `+` so both get highlighted in the same color:
   `648 | Leg+weg = pose ; Waffe = arme`
-- Maximum 3 glosses per cue, ordered left-to-right by appearance in the German cue.
-- Exact verbatim German spans: match spelling and capitalization EXACTLY as written in the German cue (do NOT lemmatize, do NOT include surrounding punctuation, do NOT span across `/`).
-- Keep French ultra-short: 1-2 words ideally (max 3-4 words), matching grammatical form in context.
-- SKIP basic A1/A2 words (pronouns, articles, basic prepositions/conjunctions, numbers, proper names, sein/haben/werden/können/müssen/wollen/gehen/kommen/sagen/wissen/machen/sehen/gut/schlecht/ja/nein/Mann/Frau/Haus/Zeit/Tag...) and obvious German-French cognates (Alibi, Moment, Problem, Detail, Person, Kaffee, Minute, Polizei, Telefon, Restaurant, normal, privat, lokal, absolut, perfekt, interessant, direkt, Chef, Büro, Party, Okay...).
-- GLOSS B1+ nouns, non-basic/separable verbs, tricky adjectives/adverbs/idioms, and awkward literal translations (with their intended French meaning in context).
-- Process the ENTIRE chunk from the first ID to the very last ID without stopping early."""
+- **Maximum 3 glosses per cue** (separated by ` ; `).
+- **Order glosses left-to-right** by where they appear in the German cue.
+- **Exact verbatim German spans:** copy spelling and capitalization EXACTLY as written in the German cue (do NOT convert to infinitive/singular, do NOT include surrounding punctuation, do NOT span across `/`).
+- Process the ENTIRE input from the first ID to the very last ID—do not stop early or summarize."""
 
 
-def gemini_generate_chunk(api_key: str, model_id: str, system_prompt: str, chunk_text: str, cancel_event: threading.Event):
-    url = f"{GEMINI_API_BASE}/models/{model_id}:generateContent"
-    payload = {
-        "system_instruction": {"parts": [{"text": system_prompt}]},
-        "contents": [{"role": "user", "parts": [{"text": chunk_text}]}],
-        "generationConfig": {
-            "temperature": 0.2,
-            "maxOutputTokens": 8192,
-        },
+def load_rules_info() -> dict:
+    if RULES_PATH.exists():
+        raw = RULES_PATH.read_bytes()
+        text, enc = decode_bytes_smart_with_info(raw)
+        stat = RULES_PATH.stat()
+        return {
+            "exists": True,
+            "name": RULES_PATH.name,
+            "path": str(RULES_PATH),
+            "encoding": enc,
+            "lines": len(text.splitlines()),
+            "chars": len(text),
+            "mtime": int(stat.st_mtime),
+            "text": text.strip(),
+        }
+    return {
+        "exists": False,
+        "name": RULES_PATH.name,
+        "path": str(RULES_PATH),
+        "encoding": "embedded",
+        "lines": len(FALLBACK_RULES_TEXT.splitlines()),
+        "chars": len(FALLBACK_RULES_TEXT),
+        "mtime": 0,
+        "text": FALLBACK_RULES_TEXT,
     }
-    body = json.dumps(payload).encode("utf-8")
+
+
+def build_system_prompt(level: str) -> tuple:
+    rules_info = load_rules_info()
+    base_rules = rules_info["text"]
+    sections = [base_rules]
+
+    if level and level != "A2-B1" and level in LEVEL_GUIDANCE:
+        sections.append(
+            f"## Active Learner Level Override ({level})\n"
+            f"{LEVEL_GUIDANCE[level]}\n"
+            f"Keep ALL output formatting, exact verbatim span rules, split separable verb `+` rules, "
+            f"cognate/basic skip rules, and awkward machine-translation rules from the rules above; "
+            f"only adjust the difficulty threshold to match level {level}."
+        )
+
+    sections.append(
+        "## Chunk Processing Enforcement (CRITICAL)\n"
+        "- The user message contains ONE complete slice of subtitle cues from an episode.\n"
+        "- Inspect EVERY SINGLE cue ID from the FIRST ID to the VERY LAST ID — NEVER stop early, skip sections, or rush.\n"
+        "- Emit ONLY cue IDs that appear in the input message, in ascending order.\n"
+        "- Return ONLY plain `ID | ...` lines (no markdown prose, no intro, no summary)."
+    )
+
+    return "\n\n".join(sections), rules_info
+
+
+def _extract_retry_seconds(err_body: str, headers, attempt: int) -> int:
+    if headers:
+        ra = headers.get("Retry-After")
+        if ra:
+            try:
+                return max(2, min(60, int(math.ceil(float(ra)))))
+            except ValueError:
+                pass
+    m = re.search(r"retry\s+in\s+(\d+(?:\.\d+)?)\s*s", err_body, flags=re.IGNORECASE)
+    if m:
+        return max(2, min(65, int(math.ceil(float(m.group(1)))) + 1))
+    return min(45, 6 * (attempt + 1))
+
+
+def gemini_generate_chunk(
+    api_key: str,
+    model_id: str,
+    system_prompt: str,
+    chunk_text: str,
+    cancel_event: threading.Event,
+    on_status=None,
+) -> dict:
+    url = f"{GEMINI_API_BASE}/models/{model_id}:generateContent"
+    thinking_modes = [{"thinkingLevel": "low"}, {"thinkingBudget": 1024}, None]
+    thinking_idx = 0
+    include_safety = True
 
     last_err = None
-    for attempt in range(5):
+    for attempt in range(6):
         if cancel_event.is_set():
             raise RuntimeError("Cancelled by user")
+
+        gen_cfg = {
+            "temperature": 0.2,
+            "maxOutputTokens": MAX_OUTPUT_TOKENS,
+        }
+        tcfg = thinking_modes[thinking_idx]
+        if tcfg is not None:
+            gen_cfg["thinkingConfig"] = tcfg
+
+        payload = {
+            "system_instruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": [{"text": chunk_text}]}],
+            "generationConfig": gen_cfg,
+        }
+        if include_safety:
+            payload["safetySettings"] = SAFETY_SETTINGS_NONE
+
+        body = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
             url,
             data=body,
@@ -330,23 +555,49 @@ def gemini_generate_chunk(api_key: str, model_id: str, system_prompt: str, chunk
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=120) as resp:
+            with urllib.request.urlopen(req, timeout=150) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             candidates = data.get("candidates", [])
+            block_reason = data.get("promptFeedback", {}).get("blockReason")
             if not candidates:
+                if block_reason:
+                    return {
+                        "text": "",
+                        "finish_reason": block_reason,
+                        "usage": data.get("usageMetadata", {}),
+                        "block_reason": block_reason,
+                    }
                 raise RuntimeError(f"Empty response from Gemini: {json.dumps(data)[:300]}")
-            parts = candidates[0].get("content", {}).get("parts", [])
-            text = "\n".join(p.get("text", "") for p in parts if "text" in p)
-            return text
+            cand = candidates[0]
+            finish_reason = cand.get("finishReason", "STOP")
+            parts = cand.get("content", {}).get("parts", [])
+            # Exclude internal thinking parts if any are returned
+            text = "\n".join(p.get("text", "") for p in parts if "text" in p and not p.get("thought"))
+            return {
+                "text": text,
+                "finish_reason": finish_reason,
+                "usage": data.get("usageMetadata", {}),
+                "block_reason": block_reason,
+            }
         except urllib.error.HTTPError as e:
             err_body = ""
             try:
                 err_body = e.read().decode("utf-8", errors="replace")
             except Exception:
                 pass
+            low_err = err_body.lower()
+            # Graceful fallback if a specific model does not support thinkingLevel/thinkingConfig or safetySettings
+            if e.code == 400 and ("thinking" in low_err) and thinking_idx + 1 < len(thinking_modes):
+                thinking_idx += 1
+                continue
+            if e.code == 400 and ("safety" in low_err) and include_safety:
+                include_safety = False
+                continue
             if e.code in (429, 500, 503):
-                wait_s = min(45, 6 * (attempt + 1))
-                last_err = f"HTTP {e.code} (rate limit/busy). Retrying in {wait_s}s..."
+                wait_s = _extract_retry_seconds(err_body, getattr(e, "headers", None), attempt)
+                last_err = f"Gemini HTTP {e.code} (rate limit/busy) — waiting {wait_s}s (retry {attempt + 1}/6)..."
+                if on_status:
+                    on_status(last_err)
                 for _ in range(wait_s * 2):
                     if cancel_event.is_set():
                         raise RuntimeError("Cancelled by user")
@@ -361,24 +612,34 @@ def gemini_generate_chunk(api_key: str, model_id: str, system_prompt: str, chunk
             except Exception:
                 if err_body:
                     msg = f"{msg}: {err_body[:250]}"
+            if e.code == 404:
+                msg += " — Open API Settings and select a current Flash model (e.g. gemini-3.8-flash)."
             raise RuntimeError(msg) from e
-        except urllib.error.URLError as e:
-            last_err = f"Network error: {e.reason}"
-            time.sleep(3)
+        except (urllib.error.URLError, TimeoutError, socket.timeout) as e:
+            reason = getattr(e, "reason", str(e))
+            last_err = f"Network/timeout error ({reason}) — retrying ({attempt + 1}/6)..."
+            if on_status:
+                on_status(last_err)
+            for _ in range(8):
+                if cancel_event.is_set():
+                    raise RuntimeError("Cancelled by user")
+                time.sleep(0.5)
             continue
     raise RuntimeError(last_err or "Failed after retries (free tier rate limit reached—try again in a minute).")
 
 
-def parse_gloss_lines(text: str, gloss_map: dict):
-    added = 0
+def parse_gloss_lines(text: str, gloss_map: dict, valid_ids=None) -> list:
+    parsed_ids = []
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line or line.startswith("```") or line.startswith("#"):
             continue
-        m = re.match(r"^(?:[-*]\s*)?(\d+)\s*\|\s*(.+)$", line)
+        m = re.match(r"^(?:[-*•]\s*)?(\d+)\s*\|\s*(.+)$", line)
         if not m:
             continue
         cid = int(m.group(1))
+        if valid_ids is not None and cid not in valid_ids:
+            continue
         rhs = m.group(2).strip()
         if not rhs:
             continue
@@ -388,35 +649,81 @@ def parse_gloss_lines(text: str, gloss_map: dict):
             if "=" not in part:
                 continue
             de_part, fr_part = part.split("=", 1)
-            spans = [s.strip().strip("\"'") for s in de_part.split("+") if s.strip()]
-            fr_txt = fr_part.strip()
+            raw_spans = re.split(r"\s*(?:\+|\.\.\.|…)\s*", de_part)
+            spans = [s.strip().strip("\"'`*") for s in raw_spans if s.strip().strip("\"'`*")]
+            fr_txt = fr_part.strip().strip("`*")
             if spans and fr_txt:
                 items.append({"spans": spans, "fr": fr_txt})
         if items:
             gloss_map[cid] = items[:3]
-            added += 1
-    return added
+            parsed_ids.append(cid)
+    return parsed_ids
 
 
-def find_span_interval(joined: str, span: str, used: list):
+def _normalize_match_text(s: str) -> str:
+    return (
+        s.replace("’", "'")
+        .replace("‘", "'")
+        .replace("„", '"')
+        .replace("“", '"')
+        .replace("”", '"')
+        .replace("–", "-")
+        .replace("—", "-")
+    )
+
+
+def find_span_interval(joined: str, span: str, used: list, min_pos: int = 0, prefer_clause_end: bool = False):
     span = span.strip()
     if not span:
         return None
-    parts = re.split(r"\s+", span)
-    core = r"\s+".join(re.escape(p) for p in parts)
-    prefix = r"(?<!\w)" if re.match(r"^\w", span) else ""
-    suffix = r"(?!\w)" if re.search(r"\w$", span) else ""
-    patterns = [
-        re.compile(prefix + core + suffix),
-        re.compile(prefix + core + suffix, re.IGNORECASE),
-    ]
-    if len(parts) == 1 and len(span) >= 4 and re.match(r"^\w+$", span):
-        patterns.append(re.compile(r"(?<!\w)" + re.escape(span) + r"\w*(?!\w)", re.IGNORECASE))
-    for pat in patterns:
-        for m in pat.finditer(joined):
-            s, e = m.start(), m.end()
-            if not any(used[s:e]):
-                return (s, e)
+    norm_joined = _normalize_match_text(joined)
+    norm_span = _normalize_match_text(span)
+
+    def try_patterns(target_span: str):
+        parts = re.split(r"\s+", target_span)
+        core = r"\s+".join(re.escape(p) for p in parts)
+        prefix = r"(?<!\w)" if re.match(r"^\w", target_span) else ""
+        suffix = r"(?!\w)" if re.search(r"\w$", target_span) else ""
+        patterns = [
+            re.compile(prefix + core + suffix),
+            re.compile(prefix + core + suffix, re.IGNORECASE),
+        ]
+        if len(parts) == 1 and len(target_span) >= 4 and re.match(r"^\w+$", target_span):
+            patterns.append(re.compile(r"(?<!\w)" + re.escape(target_span) + r"\w*(?!\w)", re.IGNORECASE))
+            # Mild German stem fallback if LLM accidentally lemmatized an inflected form (e.g. verstecken -> versteckte)
+            for end in ("en", "er", "es", "em", "te", "st", "t", "n", "e"):
+                if target_span.lower().endswith(end) and len(target_span) - len(end) >= 5:
+                    stem = target_span[: -len(end)]
+                    patterns.append(re.compile(r"(?<!\w)" + re.escape(stem) + r"\w*(?!\w)", re.IGNORECASE))
+                    break
+        for pat in patterns:
+            matches = []
+            for m in pat.finditer(norm_joined):
+                s, e = m.start(), m.end()
+                if s >= min_pos and not any(used[s:e]):
+                    matches.append((s, e))
+            if matches:
+                if prefer_clause_end and len(matches) > 1:
+                    # For separated German verb prefixes (e.g. schüttete ... aus), prefer occurrence at clause end
+                    for s, e in matches:
+                        tail = norm_joined[e:]
+                        if not tail or re.match(r"^(?:[.,!?;:\n]|$)", tail):
+                            return (s, e)
+                return matches[0]
+        return None
+
+    found = try_patterns(norm_span)
+    if found is not None:
+        return found
+    # ß <-> ss fallback
+    if "ß" in norm_span:
+        found = try_patterns(norm_span.replace("ß", "ss"))
+        if found is not None:
+            return found
+    elif "ss" in norm_span.lower():
+        found = try_patterns(re.sub(r"ss", "ß", norm_span, flags=re.IGNORECASE))
+        if found is not None:
+            return found
     return None
 
 
@@ -434,8 +741,18 @@ def highlight_german(de_lines, glosses):
         temp_intervals = []
         temp_used = used.copy()
         ok = True
-        for span in g["spans"]:
-            found = find_span_interval(joined, span, temp_used)
+        is_split = len(g["spans"]) >= 2
+        prev_end = 0
+        for sp_idx, span in enumerate(g["spans"]):
+            found = find_span_interval(
+                joined,
+                span,
+                temp_used,
+                min_pos=prev_end if is_split and sp_idx > 0 else 0,
+                prefer_clause_end=is_split and sp_idx > 0,
+            )
+            if found is None and is_split and sp_idx > 0:
+                found = find_span_interval(joined, span, temp_used)
             if found is None:
                 ok = False
                 break
@@ -443,6 +760,7 @@ def highlight_german(de_lines, glosses):
             for i in range(s, e):
                 temp_used[i] = True
             temp_intervals.append((s, e))
+            prev_end = e
         if ok and temp_intervals:
             g_idx = len(kept_glosses)
             kept_glosses.append(g)
@@ -497,6 +815,130 @@ def font_sizes_for_scale(scale: str):
     return 48, 38
 
 
+def sample_evenly(items: list, limit: int = 72) -> list:
+    if len(items) <= limit:
+        return items
+    if limit <= 1:
+        return items[:1]
+    out = []
+    n = len(items)
+    for i in range(limit):
+        idx = round(i * (n - 1) / (limit - 1))
+        out.append(items[idx])
+    return out
+
+
+TRIVIAL_SHORT_WORDS = {
+    "aber", "alle", "alles", "also", "auch", "beim", "bist", "bitte", "dann", "dass",
+    "dein", "deine", "deinen", "dem", "den", "denn", "der", "dich", "die", "dies",
+    "diese", "dieser", "doch", "dort", "durch", "euch", "euer", "eine", "einen", "einem",
+    "einer", "etwas", "frau", "ganz", "geht", "genau", "gern", "gute", "guten", "habe",
+    "haben", "hallo", "hast", "hatte", "haus", "herr", "heute", "hier", "ihnen", "ihre",
+    "immer", "jetzt", "kann", "kein", "keine", "klar", "komm", "kommt", "leben", "leute",
+    "mach", "macht", "mann", "mehr", "mein", "meine", "mich", "muss", "nach", "nein",
+    "nicht", "nichts", "noch", "oder", "okay", "sagen", "sagt", "schon", "sehr", "sein",
+    "seine", "sich", "sind", "tag", "über", "unter", "viel", "viele", "vom", "wahr",
+    "wann", "warte", "warum", "weil", "weiß", "weit", "wenn", "wird", "wirklich", "woher",
+    "wohl", "zeit",
+}
+
+
+def is_substantive_cue(cue: dict) -> bool:
+    txt = " ".join(cue["lines"])
+    words = re.findall(r"[A-Za-zÄÖÜäöüß]{4,}", txt)
+    non_trivial = [w for w in words if w.lower() not in TRIVIAL_SHORT_WORDS]
+    return any(len(w) >= 5 for w in non_trivial) or len(non_trivial) >= 2
+
+
+def build_coverage_audit(de_cues: list, glossed_ids: set, level: str, metrics: dict) -> dict:
+    total = len(de_cues)
+    glossed_total = sum(1 for c in de_cues if c["id"] in glossed_ids)
+    glossed_pct = round((glossed_total / total) * 100, 1) if total else 0.0
+
+    # 6 even timeline buckets across the episode
+    n_buckets = min(6, max(1, total // 40)) if total else 1
+    bucket_size = math.ceil(total / n_buckets) if total else 1
+    segments = []
+    for b in range(n_buckets):
+        sl = de_cues[b * bucket_size : (b + 1) * bucket_size]
+        if not sl:
+            continue
+        g_cnt = sum(1 for c in sl if c["id"] in glossed_ids)
+        pct = round((g_cnt / len(sl)) * 100, 1)
+        start_lbl = ms_to_mmss(sl[0]["start_ms"])
+        end_lbl = ms_to_mmss(sl[-1]["end_ms"])
+        segments.append(
+            {
+                "label": f"{start_lbl}–{end_lbl}",
+                "start_ts": start_lbl,
+                "end_ts": end_lbl,
+                "cues": len(sl),
+                "glossed": g_cnt,
+                "pct": pct,
+                "first_id": sl[0]["id"],
+                "last_id": sl[-1]["id"],
+            }
+        )
+
+    # Longest consecutive unglossed gap (both raw and substantive)
+    max_gap = 0
+    max_sub_gap = 0
+    max_gap_start = ""
+    max_gap_end = ""
+    cur_gap = 0
+    cur_sub_gap = 0
+    cur_start = ""
+    for c in de_cues:
+        if c["id"] in glossed_ids:
+            cur_gap = 0
+            cur_sub_gap = 0
+            cur_start = ""
+        else:
+            if cur_gap == 0:
+                cur_start = ms_to_mmss(c["start_ms"])
+            cur_gap += 1
+            if is_substantive_cue(c):
+                cur_sub_gap += 1
+            if cur_sub_gap > max_sub_gap or (cur_sub_gap == max_sub_gap and cur_gap > max_gap):
+                max_sub_gap = cur_sub_gap
+                max_gap = cur_gap
+                max_gap_start = cur_start
+                max_gap_end = ms_to_mmss(c["end_ms"])
+
+    warnings = list(metrics.get("warnings", []))
+    min_overall = 10.0 if level == "B2" else 22.0
+    min_seg = 6.0 if level == "B2" else 15.0
+    max_allowed_sub_gap = 42 if level == "B2" else 28
+
+    if total >= 30 and glossed_pct < min_overall:
+        warnings.append(
+            f"Overall gloss coverage is unusually low ({glossed_pct:.1f}% for level {level})."
+        )
+    low_segs = [s for s in segments if s["cues"] >= 20 and s["pct"] < min_seg]
+    if low_segs:
+        seg_desc = ", ".join(f"{s['label']} ({s['pct']:.0f}%)" for s in low_segs)
+        warnings.append(f"Low coverage detected in segment(s): {seg_desc}.")
+    if max_sub_gap >= max_allowed_sub_gap:
+        warnings.append(
+            f"Long unglossed stretch of {max_gap} cues ({max_gap_start}–{max_gap_end})."
+        )
+
+    return {
+        "ok": len(warnings) == 0,
+        "total_cues": total,
+        "glossed_cues": glossed_total,
+        "glossed_pct": glossed_pct,
+        "segments": segments,
+        "max_gap_cues": max_gap,
+        "max_gap_substantive": max_sub_gap,
+        "max_gap_range": f"{max_gap_start}–{max_gap_end}" if max_gap else "",
+        "repaired_slices": metrics.get("repaired_slices", 0),
+        "truncations_recovered": metrics.get("truncations_recovered", 0),
+        "safety_splits": metrics.get("safety_splits", 0),
+        "warnings": warnings,
+    }
+
+
 def build_gloss_ass(ep_stem: str, de_cues, gloss_map: dict, font_scale: str):
     de_fs, gl_fs = font_sizes_for_scale(font_scale)
     header = f"""[Script Info]
@@ -519,7 +961,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
 
     lines = [header]
     counts = {0: 0, 1: 0, 2: 0, 3: 0}
-    preview_cues = []
+    all_preview_cues = []
+    glossed_ids = set()
     total_skipped = 0
 
     for c in de_cues:
@@ -531,27 +974,28 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
         start_a, end_a = srt_ts_to_ass(c["start"]), srt_ts_to_ass(c["end"])
 
         if ordered:
+            glossed_ids.add(cid)
             gloss_parts = []
             for slot, g in enumerate(ordered):
                 fr_txt = g["fr"].replace("{", "｛").replace("}", "｝")
                 gloss_parts.append(f"{{\\c{SLOT_COLORS[slot]}}}{fr_txt}")
             sep = f"{{\\c{SEP_COLOR}}}  ·  "
             text = f"{hl_de}\\N{{\\rGloss}}{sep.join(gloss_parts)}"
-            if len(preview_cues) < 60:
-                preview_cues.append(
-                    {
-                        "id": cid,
-                        "ts": f"{c['start'][:8]}",
-                        "segs": prev_segs,
-                        "glosses": [g["fr"] for g in ordered],
-                    }
-                )
+            all_preview_cues.append(
+                {
+                    "id": cid,
+                    "ts": f"{c['start'][:8]}",
+                    "segs": prev_segs,
+                    "glosses": [g["fr"] for g in ordered],
+                }
+            )
         else:
             text = hl_de
 
         lines.append(f"Dialogue: 0,{start_a},{end_a},German,,0,0,0,,{text}")
 
-    return "\n".join(lines) + "\n", counts, preview_cues, total_skipped
+    preview_cues = sample_evenly(all_preview_cues, limit=72)
+    return "\n".join(lines) + "\n", counts, preview_cues, total_skipped, glossed_ids
 
 
 def build_full_dual_ass(ep_stem: str, de_cues, fr_refs, mode: str, font_scale: str):
@@ -608,7 +1052,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
                 lines.append(f"Dialogue: 0,{start_a},{end_a},German,,0,0,0,,{de_txt}\\N{{\\rFrench}}{fr_clean}")
             else:
                 lines.append(f"Dialogue: 0,{start_a},{end_a},German,,0,0,0,,{de_txt}")
-        if fr_clean and len(preview_cues) < 60:
+        if fr_clean:
             preview_cues.append(
                 {
                     "id": c["id"],
@@ -617,7 +1061,195 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
                     "glosses": [fref.replace(" / ", " ")],
                 }
             )
-    return "\n".join(lines) + "\n", preview_cues
+    return "\n".join(lines) + "\n", sample_evenly(preview_cues, limit=72)
+
+
+def _format_chunk_lines(c_de: list, c_fr: list, repair_note: str = "") -> str:
+    lines = []
+    for c, fref in zip(c_de, c_fr):
+        de_line = " / ".join(c["lines"])
+        lines.append(f"{c['id']} | {de_line} || {fref}" if fref else f"{c['id']} | {de_line}")
+    body = "\n".join(lines)
+    if repair_note:
+        return f"{repair_note}\n\n{body}"
+    return body
+
+
+def _find_uncovered_slices(c_de: list, local_map: dict, level: str) -> list:
+    """Detect tail cutoffs or large internal unglossed stretches inside a chunk."""
+    min_tail_sub = 22 if level == "B2" else 13
+    min_int_sub = 30 if level == "B2" else 20
+
+    # Find contiguous runs of unglossed indices
+    runs = []
+    run_start = None
+    sub_cnt = 0
+    for idx, cue in enumerate(c_de):
+        if cue["id"] in local_map:
+            if run_start is not None:
+                runs.append((run_start, idx, sub_cnt, False))
+                run_start = None
+                sub_cnt = 0
+        else:
+            if run_start is None:
+                run_start = idx
+                sub_cnt = 0
+            if is_substantive_cue(cue):
+                sub_cnt += 1
+    if run_start is not None:
+        runs.append((run_start, len(c_de), sub_cnt, True))
+
+    missing = []
+    for s, e, sc, is_tail in runs:
+        threshold = min_tail_sub if is_tail else min_int_sub
+        if sc >= threshold:
+            missing.append((s, e, is_tail))
+    return missing
+
+
+def process_chunk_reliably(
+    api_key: str,
+    model_id: str,
+    sys_prompt: str,
+    level: str,
+    c_de: list,
+    c_fr: list,
+    gloss_map: dict,
+    cancel_event: threading.Event,
+    metrics: dict,
+    on_status=None,
+    depth: int = 0,
+    allow_repair: bool = True,
+    repair_note: str = "",
+):
+    if not c_de:
+        return
+    if cancel_event.is_set():
+        raise RuntimeError("Cancelled by user")
+
+    chunk_text = _format_chunk_lines(c_de, c_fr, repair_note=repair_note)
+    res = gemini_generate_chunk(
+        api_key, model_id, sys_prompt, chunk_text, cancel_event, on_status=on_status
+    )
+
+    usage = res.get("usage") or {}
+    metrics["output_tokens"] = metrics.get("output_tokens", 0) + int(usage.get("candidatesTokenCount") or 0)
+    metrics["thought_tokens"] = metrics.get("thought_tokens", 0) + int(usage.get("thoughtsTokenCount") or 0)
+
+    finish = (res.get("finish_reason") or "STOP").upper()
+    valid_ids = {c["id"] for c in c_de}
+    local_map = {}
+    parsed_ids = parse_gloss_lines(res.get("text", ""), local_map, valid_ids=valid_ids)
+
+    # Case 1: Blocked / safety / empty non-STOP response -> bisect into smaller slices
+    if finish not in ("STOP", "MAX_TOKENS") or (not res.get("text", "").strip() and finish != "STOP"):
+        if len(c_de) > 16 and depth < 3:
+            metrics["safety_splits"] = metrics.get("safety_splits", 0) + 1
+            mid = len(c_de) // 2
+            if on_status:
+                on_status(
+                    f"Chunk blocked ({finish}) on cues {c_de[0]['id']}–{c_de[-1]['id']} — splitting cleanly..."
+                )
+            process_chunk_reliably(
+                api_key, model_id, sys_prompt, level, c_de[:mid], c_fr[:mid],
+                gloss_map, cancel_event, metrics, on_status=on_status, depth=depth + 1, allow_repair=allow_repair,
+            )
+            process_chunk_reliably(
+                api_key, model_id, sys_prompt, level, c_de[mid:], c_fr[mid:],
+                gloss_map, cancel_event, metrics, on_status=on_status, depth=depth + 1, allow_repair=allow_repair,
+            )
+            return
+        metrics.setdefault("warnings", []).append(
+            f"Cues {c_de[0]['id']}–{c_de[-1]['id']} returned finishReason={finish}."
+        )
+        gloss_map.update(local_map)
+        return
+
+    # Case 2: Output truncated by MAX_TOKENS -> discard potentially partial last line and continue remaining cues!
+    if finish == "MAX_TOKENS":
+        metrics["truncations_recovered"] = metrics.get("truncations_recovered", 0) + 1
+        if len(local_map) >= 2 and depth < 5:
+            last_id = max(local_map.keys())
+            # Drop the very last cue because it may have been cut mid-word or mid-gloss
+            del local_map[last_id]
+            gloss_map.update(local_map)
+            last_safe_id = max(local_map.keys())
+            resume_idx = next((i for i, c in enumerate(c_de) if c["id"] > last_safe_id), len(c_de))
+            if resume_idx < len(c_de):
+                if on_status:
+                    on_status(
+                        f"Output limit hit at cue {last_id} — auto-continuing cues {c_de[resume_idx]['id']}–{c_de[-1]['id']}..."
+                    )
+                process_chunk_reliably(
+                    api_key, model_id, sys_prompt, level, c_de[resume_idx:], c_fr[resume_idx:],
+                    gloss_map, cancel_event, metrics, on_status=on_status, depth=depth + 1, allow_repair=allow_repair,
+                )
+            return
+        if len(c_de) > 16 and depth < 4:
+            mid = len(c_de) // 2
+            if on_status:
+                on_status(
+                    f"Output limit hit on cues {c_de[0]['id']}–{c_de[-1]['id']} — splitting chunk in half..."
+                )
+            process_chunk_reliably(
+                api_key, model_id, sys_prompt, level, c_de[:mid], c_fr[:mid],
+                gloss_map, cancel_event, metrics, on_status=on_status, depth=depth + 1, allow_repair=allow_repair,
+            )
+            process_chunk_reliably(
+                api_key, model_id, sys_prompt, level, c_de[mid:], c_fr[mid:],
+                gloss_map, cancel_event, metrics, on_status=on_status, depth=depth + 1, allow_repair=allow_repair,
+            )
+            return
+        gloss_map.update(local_map)
+        metrics.setdefault("warnings", []).append(
+            f"Cues {c_de[0]['id']}–{c_de[-1]['id']} still hit MAX_TOKENS after splitting."
+        )
+        return
+
+    # Case 3: Normal STOP -> verify coverage across the entire chunk (catch early stopping / skipped gaps)
+    gloss_map.update(local_map)
+    if not allow_repair or len(c_de) < 18 or depth >= 4:
+        return
+
+    sub_total = sum(1 for c in c_de if is_substantive_cue(c))
+    min_ratio = 0.08 if level == "B2" else 0.16
+    if sub_total >= 12 and (len(local_map) / sub_total) < min_ratio:
+        metrics["repaired_slices"] = metrics.get("repaired_slices", 0) + 1
+        if on_status:
+            on_status(
+                f"Low gloss density on cues {c_de[0]['id']}–{c_de[-1]['id']} ({len(local_map)}/{len(c_de)}) — re-inspecting thoroughly..."
+            )
+        note = (
+            f"IMPORTANT: Inspect EVERY cue from ID {c_de[0]['id']} to {c_de[-1]['id']} carefully "
+            f"following ALL rules in the system instructions. Do NOT skip hard B1+ nouns, non-basic/separable verbs, "
+            f"idioms, or awkward literal translations."
+        )
+        process_chunk_reliably(
+            api_key, model_id, sys_prompt, level, c_de, c_fr,
+            gloss_map, cancel_event, metrics, on_status=on_status, depth=depth + 1,
+            allow_repair=False, repair_note=note,
+        )
+        return
+
+    uncovered = _find_uncovered_slices(c_de, local_map, level)
+    for s_idx, e_idx, is_tail in uncovered:
+        sub_de = c_de[s_idx:e_idx]
+        sub_fr = c_fr[s_idx:e_idx]
+        metrics["repaired_slices"] = metrics.get("repaired_slices", 0) + 1
+        kind = "remaining tail" if is_tail else "uncovered gap"
+        if on_status:
+            on_status(
+                f"Auto-completing {kind} (cues {sub_de[0]['id']}–{sub_de[-1]['id']})..."
+            )
+        note = (
+            f"CONTINUATION: You stopped before finishing or skipped cues {sub_de[0]['id']}–{sub_de[-1]['id']}. "
+            f"Inspect EVERY cue below from ID {sub_de[0]['id']} to {sub_de[-1]['id']} strictly following all rules."
+        )
+        process_chunk_reliably(
+            api_key, model_id, sys_prompt, level, sub_de, sub_fr,
+            gloss_map, cancel_event, metrics, on_status=on_status, depth=depth + 1,
+            allow_repair=False, repair_note=note,
+        )
 
 
 def run_generation_job(job_id: str, params: dict, cancel_event: threading.Event):
@@ -640,7 +1272,7 @@ def run_generation_job(job_id: str, params: dict, cancel_event: threading.Event)
         if not de_text.strip():
             raise RuntimeError("German subtitle file is empty.")
 
-        update(status="running", percent=5, message="Parsing German & French subtitles...")
+        update(status="running", percent=4, message="Inspecting & aligning German & French subtitles...")
         de_cues = parse_srt_text(de_text)
         if not de_cues:
             raise RuntimeError("Could not parse any subtitle cues from the German .srt file.")
@@ -674,7 +1306,7 @@ def run_generation_job(job_id: str, params: dict, cancel_event: threading.Event)
 
         model_id = params.get("model") or cfg.get("model", "").strip()
         if not model_id:
-            update(percent=8, message="Auto-detecting best free Gemini Flash model...")
+            update(percent=7, message="Auto-detecting best free Gemini Flash model...")
             models = gemini_list_models(api_key)
             if not models:
                 raise RuntimeError("No compatible Gemini Flash models found for this API key.")
@@ -683,15 +1315,24 @@ def run_generation_job(job_id: str, params: dict, cancel_event: threading.Event)
 
         n_chunks = max(1, math.ceil(len(de_cues) / MAX_CUES_PER_CHUNK))
         chunk_size = math.ceil(len(de_cues) / n_chunks)
-        sys_prompt = build_system_prompt(level)
+        sys_prompt, rules_info = build_system_prompt(level)
         gloss_map = {}
+        metrics = {
+            "repaired_slices": 0,
+            "truncations_recovered": 0,
+            "safety_splits": 0,
+            "output_tokens": 0,
+            "thought_tokens": 0,
+            "warnings": [],
+        }
 
         update(
             percent=10,
             chunks_done=0,
             chunks_total=n_chunks,
             model=model_id,
-            message=f"Sending chunk 1 of {n_chunks} to {model_id}...",
+            rules_file=rules_info["name"] if rules_info["exists"] else "embedded fallback",
+            message=f"Loaded {rules_info['name']} · sending chunk 1 / {n_chunks} to {model_id}...",
         )
 
         for idx in range(n_chunks):
@@ -699,38 +1340,53 @@ def run_generation_job(job_id: str, params: dict, cancel_event: threading.Event)
                 raise RuntimeError("Cancelled by user")
             c_de = de_cues[idx * chunk_size : (idx + 1) * chunk_size]
             c_fr = fr_refs[idx * chunk_size : (idx + 1) * chunk_size]
-            lines = []
-            for c, fref in zip(c_de, c_fr):
-                de_line = " / ".join(c["lines"])
-                lines.append(f"{c['id']} | {de_line} || {fref}" if fref else f"{c['id']} | {de_line}")
-            chunk_text = "\n".join(lines)
+            base_pct = 10 + int((idx / n_chunks) * 80)
 
+            def status_cb(msg, pct=base_pct):
+                update(message=f"[Chunk {idx + 1}/{n_chunks}] {msg}", percent=pct)
+
+            ts_span = f"{ms_to_mmss(c_de[0]['start_ms'])}–{ms_to_mmss(c_de[-1]['end_ms'])}"
             update(
-                message=f"Generating glosses — chunk {idx + 1} / {n_chunks} ({model_id})...",
-                percent=10 + int((idx / n_chunks) * 78),
+                message=f"Analyzing chunk {idx + 1} / {n_chunks} ({ts_span} · cues {c_de[0]['id']}–{c_de[-1]['id']}) with {model_id}...",
+                percent=base_pct,
             )
-            reply_text = gemini_generate_chunk(api_key, model_id, sys_prompt, chunk_text, cancel_event)
-            parse_gloss_lines(reply_text, gloss_map)
-            update(chunks_done=idx + 1, percent=10 + int(((idx + 1) / n_chunks) * 78))
+            process_chunk_reliably(
+                api_key,
+                model_id,
+                sys_prompt,
+                level,
+                c_de,
+                c_fr,
+                gloss_map,
+                cancel_event,
+                metrics,
+                on_status=status_cb,
+            )
+            update(chunks_done=idx + 1, percent=10 + int(((idx + 1) / n_chunks) * 80))
 
             if idx + 1 < n_chunks:
-                for _ in range(4):
+                for _ in range(3):
                     if cancel_event.is_set():
                         raise RuntimeError("Cancelled by user")
                     time.sleep(0.5)
 
-        update(percent=92, message="Highlighting words & building VLC .ass file...")
-        ass_content, counts, preview_cues, skipped = build_gloss_ass(ep_stem, de_cues, gloss_map, font_scale)
+        update(percent=93, message="Verifying episode coverage & building VLC .ass file...")
+        ass_content, counts, preview_cues, skipped, glossed_ids = build_gloss_ass(
+            ep_stem, de_cues, gloss_map, font_scale
+        )
+        audit = build_coverage_audit(de_cues, glossed_ids, level, metrics)
+
         out_path = out_dir / f"{ep_stem}-de-fr-gloss.ass"
         out_path.write_text(ass_content, encoding="utf-8-sig", newline="\r\n")
 
         update(
             status="done",
             percent=100,
-            message=f"Saved {out_path.name}",
+            message=f"Saved {out_path.name} ({audit['glossed_cues']}/{audit['total_cues']} cues glossed)",
             output_name=out_path.name,
             output_path=str(out_path),
             total_cues=len(de_cues),
+            audit=audit,
             stats={
                 "mode": "gloss",
                 "cues": len(de_cues),
@@ -738,6 +1394,10 @@ def run_generation_job(job_id: str, params: dict, cancel_event: threading.Event)
                 "skipped": skipped,
                 "model": model_id,
                 "level": level,
+                "rules_file": rules_info["name"] if rules_info["exists"] else "embedded fallback",
+                "chunks": n_chunks,
+                "repaired_slices": metrics["repaired_slices"],
+                "truncations_recovered": metrics["truncations_recovered"],
             },
             preview_cues=preview_cues,
         )
@@ -868,6 +1528,7 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/config":
             cfg = load_config()
+            rules = load_rules_info()
             self.send_json(
                 {
                     "app_name": APP_NAME,
@@ -880,8 +1541,32 @@ class AppHandler(BaseHTTPRequestHandler):
                     "font_scale": cfg.get("font_scale", "medium"),
                     "output_dir": cfg.get("output_dir", str(DEFAULT_OUTPUT_DIR)),
                     "sources_dir": cfg.get("sources_dir", str(DEFAULT_SOURCES_DIR)),
+                    "rules": {
+                        "exists": rules["exists"],
+                        "name": rules["name"],
+                        "path": rules["path"],
+                        "lines": rules["lines"],
+                        "chars": rules["chars"],
+                    },
                 }
             )
+            return
+
+        if path == "/api/rules":
+            self.send_json(load_rules_info())
+            return
+
+        if path == "/api/models":
+            cfg = load_config()
+            key = cfg.get("api_key", "").strip()
+            if not key:
+                self.send_json({"models": [], "selected_model": ""})
+                return
+            try:
+                models = gemini_list_models(key)
+                self.send_json({"models": models, "selected_model": cfg.get("model", "")})
+            except Exception as e:
+                self.send_json({"models": [], "error": str(e)}, 400)
             return
 
         if path == "/api/sources":
@@ -998,23 +1683,53 @@ class AppHandler(BaseHTTPRequestHandler):
             if not de_p.exists():
                 self.send_json({"error": "German source file not found"}, 404)
                 return
-            de_text = decode_bytes_smart(de_p.read_bytes())
-            de_count = len(parse_srt_text(de_text))
+            de_text, de_enc = decode_bytes_smart_with_info(de_p.read_bytes())
             fr_text = ""
-            fr_count = 0
+            fr_enc = ""
             if fr_file and (src_dir / fr_file).exists():
-                fr_text = decode_bytes_smart((src_dir / fr_file).read_bytes())
-                fr_count = len(parse_srt_text(fr_text))
+                fr_text, fr_enc = decode_bytes_smart_with_info((src_dir / fr_file).read_bytes())
+            insp = inspect_subtitles(de_text, fr_text, de_encoding=de_enc, fr_encoding=fr_enc)
             self.send_json(
                 {
                     "de_name": de_file,
                     "de_text": de_text,
-                    "de_count": de_count,
+                    "de_count": insp["de_count"],
                     "fr_name": fr_file or None,
                     "fr_text": fr_text,
-                    "fr_count": fr_count,
+                    "fr_count": insp["fr_count"],
+                    "inspection": insp,
                 }
             )
+            return
+
+        if path == "/api/inspect":
+            de_enc = str(body.get("de_encoding") or "utf-8")
+            fr_enc = str(body.get("fr_encoding") or "")
+            de_text = body.get("de_text") or ""
+            fr_text = body.get("fr_text") or ""
+            if body.get("de_b64"):
+                de_text, de_enc = decode_bytes_smart_with_info(base64.b64decode(body["de_b64"]))
+            if body.get("fr_b64"):
+                fr_text, fr_enc = decode_bytes_smart_with_info(base64.b64decode(body["fr_b64"]))
+            insp = inspect_subtitles(de_text, fr_text, de_encoding=de_enc, fr_encoding=fr_enc)
+            self.send_json(
+                {
+                    "de_text": de_text,
+                    "fr_text": fr_text,
+                    "inspection": insp,
+                }
+            )
+            return
+
+        if path == "/api/open-rules":
+            if RULES_PATH.exists():
+                if sys.platform == "win32":
+                    os.startfile(str(RULES_PATH))
+                else:
+                    subprocess.Popen(["xdg-open", str(RULES_PATH)])
+                self.send_json({"ok": True, "path": str(RULES_PATH)})
+            else:
+                self.send_json({"ok": False, "error": f"{RULES_PATH.name} not found"}, 404)
             return
 
         if path == "/api/generate":

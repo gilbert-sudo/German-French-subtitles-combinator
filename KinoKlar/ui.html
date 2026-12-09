@@ -329,6 +329,149 @@
   .dropzone.loaded .dz-clear { display: grid; }
   .dz-clear:hover { background: rgba(255, 123, 137, 0.2); color: var(--danger); }
 
+  /* Source Inspection & Rules strips */
+  .inspect-box {
+    display: none;
+    margin-top: 12px;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    background: rgba(124, 232, 255, 0.055);
+    border: 1px solid rgba(124, 232, 255, 0.22);
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .inspect-box.active { display: block; }
+  .inspect-box.has-warn {
+    background: rgba(255, 200, 87, 0.08);
+    border-color: rgba(255, 200, 87, 0.42);
+  }
+  .inspect-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .inspect-pill {
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text);
+    font-weight: 600;
+    font-size: 11px;
+  }
+  .inspect-pill.ok { color: var(--ok); background: rgba(91, 227, 155, 0.12); }
+  .inspect-pill.warn { color: var(--yellow); background: rgba(255, 230, 120, 0.14); }
+  .inspect-warnings {
+    margin-top: 7px;
+    color: var(--yellow);
+    font-size: 11.5px;
+    line-height: 1.4;
+  }
+
+  .rules-strip {
+    margin-top: 14px;
+    padding: 9px 12px;
+    border-radius: var(--radius-sm);
+    background: rgba(91, 227, 155, 0.055);
+    border: 1px solid rgba(91, 227, 155, 0.22);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 11.5px;
+  }
+  .rules-strip.missing {
+    background: rgba(255, 123, 137, 0.08);
+    border-color: rgba(255, 123, 137, 0.32);
+  }
+  .rules-info {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--muted);
+    min-width: 0;
+  }
+  .rules-info strong { color: var(--ok); font-weight: 600; }
+  .rules-strip.missing .rules-info strong { color: var(--danger); }
+  .rules-actions { display: flex; gap: 5px; flex-shrink: 0; }
+
+  /* Coverage Timeline Audit */
+  .coverage-box {
+    display: none;
+    margin: 10px 0 12px;
+    padding: 10px 11px;
+    border-radius: 9px;
+    background: rgba(0, 0, 0, 0.24);
+    border: 1px solid var(--border);
+  }
+  .coverage-box.active { display: block; }
+  .coverage-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11px;
+    color: var(--muted);
+    margin-bottom: 7px;
+  }
+  .coverage-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
+    gap: 5px;
+  }
+  .cov-seg {
+    padding: 5px 4px;
+    border-radius: 6px;
+    text-align: center;
+    background: rgba(91, 227, 155, 0.13);
+    border: 1px solid rgba(91, 227, 155, 0.3);
+  }
+  .cov-seg.med {
+    background: rgba(255, 230, 120, 0.12);
+    border-color: rgba(255, 230, 120, 0.35);
+  }
+  .cov-seg.low {
+    background: rgba(255, 123, 137, 0.14);
+    border-color: rgba(255, 123, 137, 0.45);
+  }
+  .cov-seg .cov-pct { font-size: 12px; font-weight: 700; color: var(--text); }
+  .cov-seg .cov-ts { font-size: 9.5px; color: var(--muted); margin-top: 1px; }
+  .coverage-warn {
+    margin-top: 8px;
+    padding: 7px 9px;
+    border-radius: 7px;
+    background: rgba(255, 123, 137, 0.12);
+    border: 1px solid rgba(255, 123, 137, 0.35);
+    color: #ffb4bd;
+    font-size: 11.5px;
+    line-height: 1.4;
+  }
+
+  .result-box.warn {
+    border-color: rgba(255, 200, 87, 0.55);
+    background: rgba(255, 200, 87, 0.08);
+  }
+  .result-box.warn .result-title { color: var(--yellow); }
+
+  .preview-jumps {
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+  }
+  .rules-pre {
+    background: #0c0f17;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+    font-family: Consolas, monospace;
+    font-size: 11.5px;
+    color: #dbe3f5;
+    white-space: pre-wrap;
+    max-height: 55vh;
+    overflow-y: auto;
+    user-select: text;
+    line-height: 1.5;
+  }
+
   /* Controls */
   .control-group { margin-top: 16px; }
 
@@ -833,6 +976,11 @@
         </div>
       </div>
 
+      <div class="inspect-box" id="inspectBox">
+        <div class="inspect-pills" id="inspectPills"></div>
+        <div class="inspect-warnings" id="inspectWarnings"></div>
+      </div>
+
       <div class="control-group">
         <div class="control-label">
           <span>2. Subtitle Style</span>
@@ -863,6 +1011,17 @@
             <button data-val="medium" class="active">M</button>
             <button data-val="large">L</button>
           </div>
+        </div>
+      </div>
+
+      <div class="rules-strip" id="rulesStrip">
+        <div class="rules-info">
+          <span class="dot ok" id="rulesDot"></span>
+          <span id="rulesLabel">Rules: <strong>DUAL_SUBTITLE_RULES.md</strong> (active)</span>
+        </div>
+        <div class="rules-actions">
+          <button class="btn-ghost" style="padding:3px 8px;font-size:11px;" onclick="viewRulesModal()">View</button>
+          <button class="btn-ghost" style="padding:3px 8px;font-size:11px;" onclick="openRulesFile()">Edit</button>
         </div>
       </div>
 
@@ -913,14 +1072,27 @@
 
       <div class="preview-nav">
         <button class="btn-ghost" onclick="stepPreview(-1)">‹ Prev</button>
+        <div class="preview-jumps">
+          <button class="btn-ghost" style="padding:4px 7px;font-size:11px;" onclick="jumpPreview(0)" title="Jump to start">Start</button>
+          <button class="btn-ghost" style="padding:4px 7px;font-size:11px;" onclick="jumpPreview(0.5)" title="Jump to middle">Mid</button>
+          <button class="btn-ghost" style="padding:4px 7px;font-size:11px;" onclick="jumpPreview(1)" title="Jump to end">End</button>
+        </div>
         <span id="previewCounter">Sample 1 / 3</span>
         <button class="btn-ghost" onclick="stepPreview(1)">Next ›</button>
       </div>
 
       <div class="result-box" id="resultBox">
-        <div class="result-title">✓ Subtitle Ready for VLC</div>
+        <div class="result-title" id="resultTitle">✓ Subtitle Ready for VLC</div>
         <div class="result-file" id="resultFile"></div>
         <div class="stat-chips" id="resultStats"></div>
+        <div class="coverage-box" id="coverageBox">
+          <div class="coverage-head">
+            <span>Full Episode Timeline Coverage</span>
+            <span id="coverageSummary"></span>
+          </div>
+          <div class="coverage-grid" id="coverageGrid"></div>
+          <div class="coverage-warn" id="coverageWarn" style="display:none;"></div>
+        </div>
         <div class="result-actions">
           <button class="btn-secondary" style="flex:1;border-color:rgba(255,230,120,0.4);color:var(--yellow);" onclick="openOutputFolder(state.lastOutputName)">
             Show in Folder (Drag to VLC)
@@ -951,6 +1123,22 @@
     github.com/gilbert-sudo
   </a>
 </footer>
+
+<!-- Rules Preview Modal -->
+<div class="modal-backdrop" id="rulesModal" onclick="if(event.target===this) closeRulesModal()">
+  <div class="modal" style="max-width:680px;">
+    <h2>Active Rules · DUAL_SUBTITLE_RULES.md</h2>
+    <p class="sub" id="rulesModalMeta">Loaded live on every generation run.</p>
+    <pre class="rules-pre" id="rulesModalBody">Loading...</pre>
+    <div class="modal-footer">
+      <span class="modal-sig">Edit DUAL_SUBTITLE_RULES.md anytime — KinoKlar reads it live.</span>
+      <div style="display:flex;gap:8px;">
+        <button class="btn-secondary" onclick="openRulesFile()">Open File</button>
+        <button class="btn-ghost" onclick="closeRulesModal()">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
 
 <!-- Settings Modal -->
 <div class="modal-backdrop" id="settingsModal" onclick="if(event.target===this) closeSettings()">
@@ -1056,7 +1244,80 @@ function guessLang(filename, text) {
   return deHits >= frHits ? "de" : "fr";
 }
 
-function setLoadedFile(slot, name, text, count) {
+function renderInspection(insp) {
+  const box = document.getElementById("inspectBox");
+  const pills = document.getElementById("inspectPills");
+  const warns = document.getElementById("inspectWarnings");
+  if (!insp || !state.deText) {
+    box.classList.remove("active", "has-warn");
+    return;
+  }
+  pills.innerHTML = "";
+  const addPill = (txt, cls = "") => {
+    const sp = document.createElement("span");
+    sp.className = "inspect-pill" + (cls ? ` ${cls}` : "");
+    sp.textContent = txt;
+    pills.appendChild(sp);
+  };
+  addPill(`${insp.de_count} cues · ${insp.duration_str}`);
+  if (insp.de_encoding) addPill(`DE: ${insp.de_encoding}`);
+  if (insp.aligned_pct !== null && insp.aligned_pct !== undefined) {
+    addPill(`DE↔FR sync: ${insp.aligned_pct}%`, insp.aligned_pct >= 90 ? "ok" : "warn");
+  }
+  if (state.mode === "gloss" && insp.estimated_chunks) {
+    addPill(`${insp.estimated_chunks} verified chunks`);
+  }
+  const list = insp.warnings || [];
+  if (list.length) {
+    box.classList.add("has-warn");
+    warns.style.display = "block";
+    warns.textContent = "⚠ " + list.join(" · ");
+  } else {
+    box.classList.remove("has-warn");
+    warns.style.display = "none";
+    warns.textContent = "";
+  }
+  box.classList.add("active");
+}
+
+function arrayBufferToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let binary = "";
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
+async function inspectCurrentFiles(extraPayload = {}) {
+  try {
+    const res = await fetch("/api/inspect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        de_text: state.deText,
+        fr_text: state.frText,
+        ...extraPayload
+      })
+    });
+    const d = await res.json();
+    if (extraPayload.de_b64 && d.de_text !== undefined) {
+      state.deText = d.de_text;
+      state.deCount = d.inspection.de_count;
+      document.getElementById("deMeta").textContent = `${state.deCount} lines`;
+    }
+    if (extraPayload.fr_b64 && d.fr_text !== undefined) {
+      state.frText = d.fr_text;
+      state.frCount = d.inspection.fr_count;
+      document.getElementById("frMeta").textContent = `${state.frCount} lines`;
+    }
+    renderInspection(d.inspection);
+    updateGenerateButton();
+  } catch {}
+}
+
+function setLoadedFile(slot, name, text, count, inspection = null) {
   if (slot === "de") {
     state.deName = name; state.deText = text; state.deCount = count ?? countSrtCues(text);
     document.getElementById("dzDe").classList.add("loaded");
@@ -1070,6 +1331,7 @@ function setLoadedFile(slot, name, text, count) {
     document.getElementById("frSub").textContent = name;
     document.getElementById("frMeta").textContent = `${state.frCount} lines`;
   }
+  if (inspection) renderInspection(inspection);
   updateGenerateButton();
 }
 
@@ -1090,22 +1352,40 @@ function clearFile(ev, slot) {
     document.getElementById("frMeta").textContent = "";
     document.getElementById("fileFr").value = "";
   }
+  if (state.deText) inspectCurrentFiles();
+  else renderInspection(null);
   updateGenerateButton();
+}
+
+async function readFileSmart(file) {
+  const buf = await file.arrayBuffer();
+  const b64 = arrayBufferToBase64(buf);
+  let text;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(buf);
+  } catch {
+    text = new TextDecoder("windows-1252").decode(buf);
+  }
+  return { text, b64 };
 }
 
 async function handleFiles(files, preferredSlot) {
   const arr = Array.from(files).filter(f => f.name.toLowerCase().endsWith(".srt"));
   if (!arr.length) return;
+  const payload = {};
   if (arr.length === 1) {
-    const text = await arr[0].text();
+    const { text, b64 } = await readFileSmart(arr[0]);
     setLoadedFile(preferredSlot, arr[0].name, text);
+    payload[preferredSlot === "de" ? "de_b64" : "fr_b64"] = b64;
   } else {
     for (const f of arr.slice(0, 2)) {
-      const text = await f.text();
+      const { text, b64 } = await readFileSmart(f);
       const lang = guessLang(f.name, text);
       setLoadedFile(lang, f.name, text);
+      payload[lang === "de" ? "de_b64" : "fr_b64"] = b64;
     }
   }
+  await inspectCurrentFiles(payload);
 }
 
 ["dzDe", "dzFr"].forEach(id => {
@@ -1232,6 +1512,13 @@ function stepPreview(delta) {
   renderPreview();
 }
 
+function jumpPreview(frac) {
+  const n = state.previewItems.length;
+  if (!n) return;
+  state.previewIdx = Math.min(n - 1, Math.max(0, Math.round(frac * (n - 1))));
+  renderPreview();
+}
+
 function showError(msg, showKeyBtn = false) {
   document.getElementById("errorText").textContent = msg;
   document.getElementById("errorAction").style.display = showKeyBtn ? "inline-block" : "none";
@@ -1312,8 +1599,45 @@ async function pollJob() {
         addChip(`${ct[2] || 0} × 2 words`);
         addChip(`${ct[3] || 0} × 3 words`);
       }
+      if (job.stats && job.stats.skipped) addChip(`${job.stats.skipped} unmatched skipped`);
       if (job.stats && job.stats.model) addChip(job.stats.model);
-      document.getElementById("resultBox").classList.add("active");
+      if (job.stats && job.stats.rules_file) addChip(job.stats.rules_file);
+
+      const resBox = document.getElementById("resultBox");
+      const resTitle = document.getElementById("resultTitle");
+      const covBox = document.getElementById("coverageBox");
+      const covGrid = document.getElementById("coverageGrid");
+      const covSum = document.getElementById("coverageSummary");
+      const covWarn = document.getElementById("coverageWarn");
+
+      if (job.audit && job.audit.segments && job.audit.segments.length) {
+        covBox.classList.add("active");
+        covSum.textContent = `${job.audit.glossed_cues} / ${job.audit.total_cues} glossed (${job.audit.glossed_pct}%)`;
+        covGrid.innerHTML = "";
+        for (const seg of job.audit.segments) {
+          const el = document.createElement("div");
+          const cls = seg.pct < 15 ? "low" : (seg.pct < 35 ? "med" : "");
+          el.className = `cov-seg ${cls}`.trim();
+          el.title = `Cues ${seg.first_id}–${seg.last_id}: ${seg.glossed}/${seg.cues} glossed`;
+          el.innerHTML = `<div class="cov-pct">${Math.round(seg.pct)}%</div><div class="cov-ts">${seg.start_ts}</div>`;
+          covGrid.appendChild(el);
+        }
+        if (job.audit.warnings && job.audit.warnings.length) {
+          resBox.classList.add("warn");
+          resTitle.textContent = "⚠ Subtitle Saved — Check Coverage Warnings";
+          covWarn.style.display = "block";
+          covWarn.textContent = "⚠ " + job.audit.warnings.join(" ");
+        } else {
+          resBox.classList.remove("warn");
+          resTitle.textContent = "✓ Verified Full-Episode Subtitle Ready for VLC";
+          covWarn.style.display = "none";
+        }
+      } else {
+        covBox.classList.remove("active");
+        resBox.classList.remove("warn");
+        resTitle.textContent = "✓ Subtitle Ready for VLC";
+      }
+      resBox.classList.add("active");
 
       if (job.preview_cues && job.preview_cues.length) {
         state.previewItems = job.preview_cues;
@@ -1378,8 +1702,8 @@ async function refreshSources() {
           body: JSON.stringify({ de_file: pair.de_file, fr_file: pair.fr_file })
         });
         const d = await r.json();
-        if (d.de_text) setLoadedFile("de", d.de_name, d.de_text, d.de_count);
-        if (d.fr_text) setLoadedFile("fr", d.fr_name, d.fr_text, d.fr_count);
+        if (d.de_text) setLoadedFile("de", d.de_name, d.de_text, d.de_count, d.inspection);
+        if (d.fr_text) setLoadedFile("fr", d.fr_name, d.fr_text, d.fr_count, d.inspection);
       };
       chips.appendChild(btn);
     }
@@ -1420,10 +1744,54 @@ function openOutputFolder(filename) {
   }).catch(() => {});
 }
 
-function openSettings() {
+async function viewRulesModal() {
+  document.getElementById("rulesModal").classList.add("open");
+  document.getElementById("rulesModalBody").textContent = "Loading...";
+  try {
+    const res = await fetch("/api/rules");
+    const r = await res.json();
+    document.getElementById("rulesModalMeta").textContent = r.exists
+      ? `${r.path} (${r.lines} lines · loaded live on every run)`
+      : `DUAL_SUBTITLE_RULES.md not found — using built-in fallback rules.`;
+    document.getElementById("rulesModalBody").textContent = r.text || "";
+  } catch {
+    document.getElementById("rulesModalBody").textContent = "Failed to load rules.";
+  }
+}
+
+function closeRulesModal() {
+  document.getElementById("rulesModal").classList.remove("open");
+}
+
+function openRulesFile() {
+  fetch("/api/open-rules", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {});
+}
+
+async function openSettings() {
   document.getElementById("settingsModal").classList.add("open");
   document.getElementById("keyFeedback").textContent = "";
+  if (state.hasKey) {
+    try {
+      const res = await fetch("/api/models");
+      const data = await res.json();
+      if (res.ok && data.models && data.models.length) {
+        populateModels(data.models, state.model || data.selected_model);
+      }
+    } catch {}
+  }
 }
+
+document.getElementById("modelSelect").addEventListener("change", () => {
+  const chosenModel = document.getElementById("modelSelect").value;
+  if (chosenModel !== state.model) {
+    state.model = chosenModel;
+    fetch("/api/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: chosenModel })
+    }).then(loadConfig).catch(() => {});
+  }
+});
 
 function closeSettings() {
   const chosenModel = document.getElementById("modelSelect").value;
@@ -1526,6 +1894,21 @@ async function loadConfig() {
       pill.classList.add("needs-key");
       dot.classList.remove("ok");
       txt.textContent = "Set Gemini API Key";
+    }
+
+    if (cfg.rules) {
+      const strip = document.getElementById("rulesStrip");
+      const dotR = document.getElementById("rulesDot");
+      const lbl = document.getElementById("rulesLabel");
+      if (cfg.rules.exists) {
+        strip.classList.remove("missing");
+        dotR.classList.add("ok");
+        lbl.innerHTML = `Rules: <strong>${cfg.rules.name}</strong> (${cfg.rules.lines} lines · live)`;
+      } else {
+        strip.classList.add("missing");
+        dotR.classList.remove("ok");
+        lbl.innerHTML = `Rules: <strong>${cfg.rules.name} not found</strong> (using fallback)`;
+      }
     }
 
     [["modeSeg", state.mode], ["levelSeg", state.level], ["sizeSeg", state.fontScale]].forEach(([id, v]) => {

@@ -1,3 +1,4 @@
+import html
 import json
 import math
 import re
@@ -35,46 +36,57 @@ def read_text_smart(path: Path) -> str:
 
 
 def clean_srt_line(line: str) -> str:
-    # Remove basic SRT HTML/ASS inline tags and stray braces
+    # Remove basic SRT HTML/ASS inline tags, unescape entities, and normalize spaces
+    line = line.replace("\xa0", " ").replace("\u200b", "").replace("\ufeff", "")
+    line = html.unescape(line)
     line = re.sub(r"<[^>]+>", "", line)
     line = re.sub(r"\{\\[^}]+\}", "", line)
     line = line.replace("{", "｛").replace("}", "｝")
+    line = re.sub(r"[ \t]{2,}", " ", line)
     return line.strip()
 
 
+def normalize_srt_ts(raw_ts: str) -> str:
+    parts = re.split(r"[:,.]", raw_ts.strip())
+    h, m, s = int(parts[0]), int(parts[1]), int(parts[2])
+    ms_str = parts[3] if len(parts) > 3 else "0"
+    ms = int(ms_str.ljust(3, "0")[:3])
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
 def parse_srt(path: Path):
-    text = read_text_smart(path).replace("\r\n", "\n").replace("\r", "\n")
-    blocks = re.split(r"\n\s*\n", text.strip())
+    text = read_text_smart(path).lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    raw_lines = text.split("\n")
+    ts_re = re.compile(r"^\s*(\d{1,2}:\d{2}:\d{2}[,.]\d{1,3})\s*-->\s*(\d{1,2}:\d{2}:\d{2}[,.]\d{1,3})")
+    ts_positions = []
+    for idx, line in enumerate(raw_lines):
+        m = ts_re.match(line)
+        if m:
+            ts_positions.append((idx, normalize_srt_ts(m.group(1)), normalize_srt_ts(m.group(2))))
+
     cues = []
-    ts_re = re.compile(r"^\d{2}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*\d{2}:\d{2}:\d{2}[,.]\d{3}")
     seq = 1
-    for b in blocks:
-        lines = [l.strip() for l in b.split("\n") if l.strip()]
-        if len(lines) < 2:
-            continue
-        ts_idx = None
-        for i, l in enumerate(lines[:2]):
-            if ts_re.match(l):
-                ts_idx = i
-                break
-        if ts_idx is None:
-            continue
-        ts_raw = lines[ts_idx].replace(".", ",")
-        m = re.match(r"^(\d{2}:\d{2}:\d{2},\d{3})\s*-->\s*(\d{2}:\d{2}:\d{2},\d{3})", ts_raw)
-        if not m:
-            continue
-        start_s, end_s = m.group(1), m.group(2)
-        body = [clean_srt_line(l) for l in lines[ts_idx + 1 :]]
+    for i, (ts_idx, start_s, end_s) in enumerate(ts_positions):
+        next_ts_idx = ts_positions[i + 1][0] if i + 1 < len(ts_positions) else len(raw_lines)
+        body_end = next_ts_idx
+        if i + 1 < len(ts_positions):
+            while body_end > ts_idx + 1 and not raw_lines[body_end - 1].strip():
+                body_end -= 1
+            if body_end > ts_idx + 1 and re.match(r"^\d+$", raw_lines[body_end - 1].strip()):
+                body_end -= 1
+        body = [clean_srt_line(l) for l in raw_lines[ts_idx + 1 : body_end]]
         body = [l for l in body if l]
         if not body:
             continue
+        start_ms = ts_to_ms(start_s)
+        end_ms = max(start_ms, ts_to_ms(end_s))
         cues.append(
             {
                 "id": seq,
                 "start": start_s,
                 "end": end_s,
-                "start_ms": ts_to_ms(start_s),
-                "end_ms": ts_to_ms(end_s),
+                "start_ms": start_ms,
+                "end_ms": end_ms,
                 "lines": body,
             }
         )
@@ -173,9 +185,9 @@ def find_source_pair():
 def align_french_reference(de_cues, fr_cues):
     if not fr_cues:
         return ["" for _ in de_cues]
-    # Fast path: exact 1-to-1 alignment
+    # Fast path: exact 1-to-1 alignment across the entire episode
     if len(de_cues) == len(fr_cues) and all(
-        abs(a["start_ms"] - b["start_ms"]) <= 150 for a, b in zip(de_cues[:20], fr_cues[:20])
+        abs(a["start_ms"] - b["start_ms"]) <= 200 for a, b in zip(de_cues, fr_cues)
     ):
         return [" / ".join(c["lines"]) for c in fr_cues]
 
