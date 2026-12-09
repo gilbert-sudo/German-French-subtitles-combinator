@@ -1,6 +1,7 @@
-# Local secrets & app browser profile (NEVER commit)
+# Local secrets, binaries & app browser profile (NEVER commit)
 KinoKlar/config.json
 KinoKlar/.profile/
+KinoKlar/ffmpeg/
 SubGloss/config.json
 SubGloss/.profile/
 

@@ -16,6 +16,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+import zipfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from socketserver import ThreadingMixIn
@@ -1491,6 +1492,8 @@ def find_ffmpeg():
         Path(appdata) / "Subtitle Edit" / "ffmpeg.exe",
         Path(localapp) / "Subtitle Edit" / "ffmpeg" / "ffmpeg.exe",
         Path(localapp) / "Subtitle Edit" / "ffmpeg.exe",
+        Path(r"C:\Program Files (x86)\FormatFactory\ffmpeg.exe"),
+        Path(r"C:\Program Files\FormatFactory\ffmpeg.exe"),
         Path(r"C:\Program Files\Subtitle Edit\ffmpeg\ffmpeg.exe"),
         Path(r"C:\ffmpeg\bin\ffmpeg.exe"),
         Path(r"C:\ffmpeg\ffmpeg.exe"),
@@ -1501,12 +1504,59 @@ def find_ffmpeg():
     return None
 
 
+def ensure_ffmpeg(on_status=None) -> Path:
+    ff = find_ffmpeg()
+    if ff:
+        return ff
+    if sys.platform != "win32":
+        raise RuntimeError("FFmpeg not found. Install ffmpeg on your system PATH and try again.")
+    dest_dir = APP_DIR / "ffmpeg"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest_exe = dest_dir / "ffmpeg.exe"
+    if on_status:
+        on_status("Downloading standalone FFmpeg once (automatic)...")
+    api_req = urllib.request.Request(
+        "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest",
+        headers={"User-Agent": "KinoKlar/2.0"},
+    )
+    with urllib.request.urlopen(api_req, timeout=25) as resp:
+        rel = json.loads(resp.read().decode("utf-8"))
+    dl_url = None
+    for asset in rel.get("assets", []):
+        name = asset.get("name", "")
+        if "win64-gpl.zip" in name and "shared" not in name:
+            dl_url = asset.get("browser_download_url")
+            break
+    if not dl_url:
+        raise RuntimeError("FFmpeg not found and could not locate automatic Windows build.")
+    with tempfile.TemporaryDirectory(prefix="kinoklar_ff_") as td:
+        zip_path = Path(td) / "ffmpeg.zip"
+        dl_req = urllib.request.Request(dl_url, headers={"User-Agent": "KinoKlar/2.0"})
+        with urllib.request.urlopen(dl_req, timeout=300) as r, open(zip_path, "wb") as out_f:
+            shutil.copyfileobj(r, out_f)
+        with zipfile.ZipFile(zip_path) as zf:
+            for member in zf.namelist():
+                if member.lower().endswith("/bin/ffmpeg.exe") or member.lower() == "ffmpeg.exe":
+                    with zf.open(member) as src, open(dest_exe, "wb") as dst:
+                        shutil.copyfileobj(src, dst)
+                    break
+    if not dest_exe.is_file():
+        raise RuntimeError("Downloaded FFmpeg archive did not contain ffmpeg.exe.")
+    return dest_exe
+
+
 def probe_media_file(video_path: Path) -> dict:
     ff = find_ffmpeg()
     if not ff:
-        raise RuntimeError(
-            "FFmpeg not found on this PC. Install FFmpeg (or let Subtitle Edit download it) and try again."
-        )
+        return {
+            "path": str(video_path),
+            "name": video_path.name,
+            "size_mb": round(video_path.stat().st_size / (1024 * 1024), 1),
+            "duration_sec": 0.0,
+            "duration_str": "Ready (auto-FFmpeg)",
+            "audio_streams": [],
+            "default_audio_idx": 0,
+        }
     proc = subprocess.run(
         [str(ff), "-hide_banner", "-i", str(video_path)],
         capture_output=True,
@@ -1865,9 +1915,7 @@ def run_transcribe_job(job_id: str, params: dict, cancel_event: threading.Event)
         if not groq_key:
             raise RuntimeError("No Groq API key set. Open API Settings and paste your free Groq key from console.groq.com.")
 
-        ff = find_ffmpeg()
-        if not ff:
-            raise RuntimeError("FFmpeg not found on this PC.")
+        ff = ensure_ffmpeg(on_status=lambda m: update(percent=4, message=m))
 
         video_path = Path(str(params.get("video_path") or "").strip())
         if not video_path.exists() or not video_path.is_file():
@@ -2361,20 +2409,62 @@ class AppHandler(BaseHTTPRequestHandler):
 
         if path == "/api/open-folder":
             cfg = load_config()
-            out_dir = Path(cfg.get("output_dir") or str(DEFAULT_OUTPUT_DIR))
+            out_dir = Path(cfg.get("output_dir") or str(DEFAULT_OUTPUT_DIR)).resolve()
             out_dir.mkdir(parents=True, exist_ok=True)
             fname = body.get("filename")
             if fname:
-                target = out_dir / Path(fname).name
+                target = (out_dir / Path(fname).name).resolve()
                 if target.exists():
-                    subprocess.Popen(["explorer", f"/select,{target}"])
-                    self.send_json({"ok": True})
+                    reveal_in_explorer(target)
+                    self.send_json({"ok": True, "path": str(target)})
                     return
-            subprocess.Popen(["explorer", str(out_dir)])
-            self.send_json({"ok": True})
+            open_folder_in_explorer(out_dir)
+            self.send_json({"ok": True, "path": str(out_dir)})
             return
 
         self.send_json({"error": "Not found"}, 404)
+
+
+def reveal_in_explorer(target: Path):
+    """Open Windows Explorer directly to target's folder with target selected (safe for spaces, commas, Unicode)."""
+    norm = os.path.normpath(str(target.resolve()))
+    if sys.platform != "win32":
+        subprocess.Popen(["xdg-open", str(target.parent)])
+        return
+    try:
+        ole32 = ctypes.windll.ole32
+        shell32 = ctypes.windll.shell32
+        ole32.CoInitialize(None)
+        shell32.ILCreateFromPathW.argtypes = [wintypes.LPCWSTR]
+        shell32.ILCreateFromPathW.restype = ctypes.c_void_p
+        shell32.SHOpenFolderAndSelectItems.argtypes = [
+            ctypes.c_void_p,
+            wintypes.UINT,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+        ]
+        shell32.SHOpenFolderAndSelectItems.restype = ctypes.c_long
+        shell32.ILFree.argtypes = [ctypes.c_void_p]
+        pidl = shell32.ILCreateFromPathW(norm)
+        if pidl:
+            try:
+                hr = shell32.SHOpenFolderAndSelectItems(pidl, 0, None, 0)
+                if hr == 0:
+                    return
+            finally:
+                shell32.ILFree(pidl)
+    except Exception:
+        pass
+    # Fallback: keep /select, outside quotes so explorer.exe parses paths with spaces correctly
+    subprocess.Popen(f'explorer.exe /select,"{norm}"')
+
+
+def open_folder_in_explorer(folder: Path):
+    norm = os.path.normpath(str(folder.resolve()))
+    if sys.platform == "win32":
+        os.startfile(norm)
+    else:
+        subprocess.Popen(["xdg-open", norm])
 
 
 def apply_windows_taskbar_icon(ico_path: Path, title_prefix: str = "KinoKlar"):
@@ -2469,7 +2559,7 @@ def launch_desktop_window(url: str):
             browser,
             f"--app={url}",
             f"--user-data-dir={profile_dir}",
-            "--window-size=1140,805",
+            "--window-size=1260,800",
             "--no-first-run",
             "--disable-extensions",
         ]
