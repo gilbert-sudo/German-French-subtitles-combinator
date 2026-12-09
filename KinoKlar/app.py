@@ -23,15 +23,43 @@ from socketserver import ThreadingMixIn
 from urllib.parse import unquote, urlparse
 
 APP_NAME = "KinoKlar"
+APP_VERSION = "2.0.0"
 APP_AUTHOR = "Gilbert"
-APP_DIR = Path(__file__).resolve().parent
-ASSETS_DIR = APP_DIR / "assets"
-SUBTITLES_ROOT = APP_DIR.parent
-RULES_PATH = SUBTITLES_ROOT / "DUAL_SUBTITLE_RULES.md"
-DEFAULT_SOURCES_DIR = SUBTITLES_ROOT / "Sources"
-DEFAULT_OUTPUT_DIR = SUBTITLES_ROOT / "Output"
-CONFIG_PATH = APP_DIR / "config.json"
-UI_PATH = APP_DIR / "ui.html"
+IS_FROZEN = bool(getattr(sys, "frozen", False))
+
+if IS_FROZEN:
+    BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+    APP_EXE_DIR = Path(sys.executable).resolve().parent
+    APP_DIR = BUNDLE_DIR
+    ASSETS_DIR = BUNDLE_DIR / "assets"
+    BUNDLED_RULES_PATH = BUNDLE_DIR / "DUAL_SUBTITLE_RULES.md"
+    USER_CONFIG_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / APP_NAME
+    USER_CACHE_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / APP_NAME
+    DOCS_BASE = Path.home() / "Documents" / APP_NAME
+    SUBTITLES_ROOT = DOCS_BASE
+    RULES_PATH = USER_CONFIG_DIR / "DUAL_SUBTITLE_RULES.md"
+    CONFIG_PATH = USER_CONFIG_DIR / "config.json"
+    BROWSER_PROFILE_DIR = USER_CACHE_DIR / "WebProfile"
+    FFMPEG_INSTALL_DIR = USER_CACHE_DIR / "ffmpeg"
+    DEFAULT_SOURCES_DIR = DOCS_BASE / "Sources"
+    DEFAULT_OUTPUT_DIR = DOCS_BASE / "Output"
+else:
+    APP_DIR = Path(__file__).resolve().parent
+    APP_EXE_DIR = APP_DIR
+    BUNDLE_DIR = APP_DIR
+    ASSETS_DIR = APP_DIR / "assets"
+    SUBTITLES_ROOT = APP_DIR.parent
+    BUNDLED_RULES_PATH = SUBTITLES_ROOT / "DUAL_SUBTITLE_RULES.md"
+    USER_CONFIG_DIR = APP_DIR
+    USER_CACHE_DIR = APP_DIR
+    RULES_PATH = SUBTITLES_ROOT / "DUAL_SUBTITLE_RULES.md"
+    CONFIG_PATH = APP_DIR / "config.json"
+    BROWSER_PROFILE_DIR = APP_DIR / ".profile"
+    FFMPEG_INSTALL_DIR = APP_DIR / "ffmpeg"
+    DEFAULT_SOURCES_DIR = SUBTITLES_ROOT / "Sources"
+    DEFAULT_OUTPUT_DIR = SUBTITLES_ROOT / "Output"
+
+UI_PATH = BUNDLE_DIR / "ui.html"
 ICON_ICO_PATH = ASSETS_DIR / "kinoklar.ico"
 ICON_PNG_256 = ASSETS_DIR / "kinoklar_256.png"
 ICON_PNG_512 = ASSETS_DIR / "kinoklar_logo.png"
@@ -123,8 +151,19 @@ def save_config(updates: dict) -> dict:
             raw = str(updates[secret_k]).strip()
             if raw == "" or not raw.startswith("••"):
                 cfg[secret_k] = raw
+    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     CONFIG_PATH.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
     return cfg
+
+
+def ensure_user_rules_file():
+    """In installed mode, seed a writable DUAL_SUBTITLE_RULES.md into %APPDATA%\\KinoKlar on first run."""
+    if not RULES_PATH.exists() and BUNDLED_RULES_PATH.exists() and RULES_PATH != BUNDLED_RULES_PATH:
+        try:
+            RULES_PATH.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(BUNDLED_RULES_PATH, RULES_PATH)
+        except Exception:
+            pass
 
 
 def mask_key(key: str) -> str:
@@ -1481,23 +1520,29 @@ def _no_window_flags() -> int:
 
 
 def find_ffmpeg():
-    found = shutil.which("ffmpeg")
-    if found:
-        return Path(found)
     appdata = os.environ.get("APPDATA", "")
     localapp = os.environ.get("LOCALAPPDATA", "")
     candidates = [
+        APP_EXE_DIR / "ffmpeg" / "ffmpeg.exe",
+        FFMPEG_INSTALL_DIR / "ffmpeg.exe",
         APP_DIR / "ffmpeg" / "ffmpeg.exe",
-        Path(appdata) / "Subtitle Edit" / "ffmpeg" / "ffmpeg.exe",
-        Path(appdata) / "Subtitle Edit" / "ffmpeg.exe",
-        Path(localapp) / "Subtitle Edit" / "ffmpeg" / "ffmpeg.exe",
-        Path(localapp) / "Subtitle Edit" / "ffmpeg.exe",
-        Path(r"C:\Program Files (x86)\FormatFactory\ffmpeg.exe"),
-        Path(r"C:\Program Files\FormatFactory\ffmpeg.exe"),
-        Path(r"C:\Program Files\Subtitle Edit\ffmpeg\ffmpeg.exe"),
-        Path(r"C:\ffmpeg\bin\ffmpeg.exe"),
-        Path(r"C:\ffmpeg\ffmpeg.exe"),
     ]
+    found = shutil.which("ffmpeg")
+    if found:
+        candidates.append(Path(found))
+    candidates.extend(
+        [
+            Path(appdata) / "Subtitle Edit" / "ffmpeg" / "ffmpeg.exe",
+            Path(appdata) / "Subtitle Edit" / "ffmpeg.exe",
+            Path(localapp) / "Subtitle Edit" / "ffmpeg" / "ffmpeg.exe",
+            Path(localapp) / "Subtitle Edit" / "ffmpeg.exe",
+            Path(r"C:\Program Files (x86)\FormatFactory\ffmpeg.exe"),
+            Path(r"C:\Program Files\FormatFactory\ffmpeg.exe"),
+            Path(r"C:\Program Files\Subtitle Edit\ffmpeg\ffmpeg.exe"),
+            Path(r"C:\ffmpeg\bin\ffmpeg.exe"),
+            Path(r"C:\ffmpeg\ffmpeg.exe"),
+        ]
+    )
     for c in candidates:
         if str(c) and c.is_file():
             return c
@@ -1510,7 +1555,7 @@ def ensure_ffmpeg(on_status=None) -> Path:
         return ff
     if sys.platform != "win32":
         raise RuntimeError("FFmpeg not found. Install ffmpeg on your system PATH and try again.")
-    dest_dir = APP_DIR / "ffmpeg"
+    dest_dir = FFMPEG_INSTALL_DIR
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest_exe = dest_dir / "ffmpeg.exe"
     if on_status:
@@ -1609,35 +1654,91 @@ def probe_media_file(video_path: Path) -> dict:
     }
 
 
+def _find_kinoklar_hwnd(title_prefix: str = "KinoKlar"):
+    if sys.platform != "win32":
+        return None
+    try:
+        user32 = ctypes.windll.user32
+        user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        user32.GetWindowTextW.restype = ctypes.c_int
+        user32.IsWindowVisible.argtypes = [wintypes.HWND]
+        user32.IsWindowVisible.restype = wintypes.BOOL
+        WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        found = []
+
+        def cb(hwnd, lparam):
+            if user32.IsWindowVisible(hwnd):
+                buf = ctypes.create_unicode_buffer(256)
+                if user32.GetWindowTextW(hwnd, buf, 256) > 0 and buf.value.startswith(title_prefix):
+                    found.append(hwnd)
+            return True
+
+        user32.EnumWindows(WNDENUMPROC(cb), 0)
+        return found[0] if found else None
+    except Exception:
+        return None
+
+
 def pick_local_video_file() -> str:
-    script = (
-        "import tkinter as tk\n"
-        "from tkinter import filedialog\n"
-        "root = tk.Tk()\n"
-        "root.withdraw()\n"
-        "root.attributes('-topmost', True)\n"
-        "p = filedialog.askopenfilename(\n"
-        "    title='Select German Video or Audio File — KinoKlar',\n"
-        "    filetypes=[\n"
-        "        ('Video & Audio Files', '*.mkv *.mp4 *.ts *.avi *.mov *.m4v *.webm *.mp3 *.wav *.m4a *.flac'),\n"
-        "        ('All Files', '*.*'),\n"
-        "    ]\n"
-        ")\n"
-        "print(p or '', end='')\n"
+    """Open native Windows Explorer file picker via Win32 GetOpenFileNameW (works cleanly in frozen .exe)."""
+    if sys.platform != "win32":
+        return ""
+
+    class OPENFILENAMEW(ctypes.Structure):
+        _fields_ = [
+            ("lStructSize", wintypes.DWORD),
+            ("hwndOwner", wintypes.HWND),
+            ("hInstance", wintypes.HINSTANCE),
+            ("lpstrFilter", wintypes.LPCWSTR),
+            ("lpstrCustomFilter", wintypes.LPWSTR),
+            ("nMaxCustFilter", wintypes.DWORD),
+            ("nFilterIndex", wintypes.DWORD),
+            ("lpstrFile", wintypes.LPWSTR),
+            ("nMaxFile", wintypes.DWORD),
+            ("lpstrFileTitle", wintypes.LPWSTR),
+            ("nMaxFileTitle", wintypes.DWORD),
+            ("lpstrInitialDir", wintypes.LPCWSTR),
+            ("lpstrTitle", wintypes.LPCWSTR),
+            ("Flags", wintypes.DWORD),
+            ("nFileOffset", wintypes.WORD),
+            ("nFileExtension", wintypes.WORD),
+            ("lpstrDefExt", wintypes.LPCWSTR),
+            ("lCustData", wintypes.LPARAM),
+            ("lpfnHook", ctypes.c_void_p),
+            ("lpTemplateName", wintypes.LPCWSTR),
+            ("pvReserved", ctypes.c_void_p),
+            ("dwReserved", wintypes.DWORD),
+            ("FlagsEx", wintypes.DWORD),
+        ]
+
+    comdlg32 = ctypes.windll.comdlg32
+    comdlg32.GetOpenFileNameW.argtypes = [ctypes.POINTER(OPENFILENAMEW)]
+    comdlg32.GetOpenFileNameW.restype = wintypes.BOOL
+
+    buf = ctypes.create_unicode_buffer(32768)
+    flt = (
+        "Video & Audio Files (*.mkv;*.mp4;*.ts;*.avi;*.mov;*.m4v;*.webm;*.mp3;*.wav;*.m4a;*.flac)\0"
+        "*.mkv;*.mp4;*.ts;*.avi;*.mov;*.m4v;*.webm;*.mp3;*.wav;*.m4a;*.flac\0"
+        "All Files (*.*)\0*.*\0\0"
     )
-    env = os.environ.copy()
-    env["PYTHONIOENCODING"] = "utf-8"
-    proc = subprocess.run(
-        [sys.executable, "-c", script],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env=env,
-        creationflags=_no_window_flags(),
-        timeout=300,
-    )
-    return (proc.stdout or "").strip()
+    ofn = OPENFILENAMEW()
+    ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
+    ofn.hwndOwner = _find_kinoklar_hwnd(APP_NAME)
+    ofn.lpstrFilter = flt
+    ofn.nFilterIndex = 1
+    ofn.lpstrFile = ctypes.cast(buf, wintypes.LPWSTR)
+    ofn.nMaxFile = len(buf)
+    ofn.lpstrTitle = "Select German Video or Audio File — KinoKlar"
+    # OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR
+    ofn.Flags = 0x00080000 | 0x00001000 | 0x00000800 | 0x00000008
+
+    try:
+        ctypes.windll.ole32.CoInitializeEx(None, 2)  # COINIT_APARTMENTTHREADED for modern Explorer dialog
+    except Exception:
+        pass
+    if comdlg32.GetOpenFileNameW(ctypes.byref(ofn)):
+        return buf.value.strip()
+    return ""
 
 
 def groq_test_key(api_key: str) -> list:
@@ -2113,7 +2214,10 @@ class AppHandler(BaseHTTPRequestHandler):
             self.send_json(
                 {
                     "app_name": APP_NAME,
+                    "version": APP_VERSION,
                     "author": APP_AUTHOR,
+                    "frozen": IS_FROZEN,
+                    "config_path": str(CONFIG_PATH),
                     "has_key": bool(cfg.get("api_key")),
                     "masked_key": mask_key(cfg.get("api_key", "")),
                     "model": cfg.get("model", ""),
@@ -2553,8 +2657,8 @@ def find_chromium_browser():
 def launch_desktop_window(url: str):
     browser = find_chromium_browser()
     if browser:
-        profile_dir = APP_DIR / ".profile"
-        profile_dir.mkdir(exist_ok=True)
+        profile_dir = BROWSER_PROFILE_DIR
+        profile_dir.mkdir(parents=True, exist_ok=True)
         cmd = [
             browser,
             f"--app={url}",
@@ -2576,6 +2680,14 @@ def launch_desktop_window(url: str):
 
 
 def main():
+    if sys.platform == "win32":
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Gilbert.KinoKlar.Desktop.2")
+        except Exception:
+            pass
+    USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    USER_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    ensure_user_rules_file()
     DEFAULT_SOURCES_DIR.mkdir(parents=True, exist_ok=True)
     DEFAULT_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -2595,14 +2707,14 @@ def main():
 
     def watchdog():
         global LAST_HEARTBEAT
-        time.sleep(10)
+        start_ts = time.time()
         while True:
-            time.sleep(2)
+            time.sleep(0.5)
             if SHUTDOWN_REQUESTED:
-                time.sleep(0.4)
+                time.sleep(0.25)
                 server.shutdown()
                 return
-            if not no_browser and (time.time() - LAST_HEARTBEAT > 25):
+            if not no_browser and (time.time() - start_ts > 12) and (time.time() - LAST_HEARTBEAT > 25):
                 server.shutdown()
                 return
 

@@ -14,6 +14,10 @@ Work/
 *.srt
 *.ass
 
+# Packaging build outputs (distribute via GitHub Releases / storefront, not Git)
+build/
+dist/
+
 # Windows machine-specific shortcuts & Python cache
 *.lnk
 __pycache__/

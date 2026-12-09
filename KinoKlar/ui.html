@@ -1499,7 +1499,7 @@
 <div class="modal-backdrop" id="settingsModal" onclick="if(event.target===this) closeSettings()">
   <div class="modal">
     <h2>API Settings</h2>
-    <p class="sub">Saved locally in <code style="color:var(--text);">KinoKlar\config.json</code> on your PC only.</p>
+    <p class="sub">Saved locally in <code id="configPathText" style="color:var(--text);">KinoKlar\config.json</code> on your PC only.</p>
 
     <div class="modal-section-title">
       <span>1. Gemini API</span>
@@ -2556,6 +2556,9 @@ async function loadConfig() {
       document.getElementById("groqKeyInput").placeholder = `Saved (${cfg.masked_groq_key}) — paste new key to replace`;
     }
 
+    if (cfg.config_path) {
+      document.getElementById("configPathText").textContent = cfg.config_path;
+    }
     if (cfg.rules) {
       const dotR = document.getElementById("rulesDot");
       const rPill = document.getElementById("rulesPill");
