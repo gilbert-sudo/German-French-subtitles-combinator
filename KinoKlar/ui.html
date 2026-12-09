@@ -472,6 +472,111 @@
     line-height: 1.5;
   }
 
+  /* Video-to-Captions (Groq Whisper) bar */
+  .whisper-box {
+    margin-bottom: 13px;
+    padding: 11px 12px;
+    border-radius: var(--radius-sm);
+    background: linear-gradient(135deg, rgba(255, 230, 120, 0.06), rgba(124, 232, 255, 0.055));
+    border: 1px solid rgba(255, 230, 120, 0.25);
+  }
+  .whisper-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .whisper-title {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .whisper-badge {
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: rgba(255, 230, 120, 0.16);
+    color: var(--yellow);
+  }
+  .whisper-sub {
+    font-size: 11px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+  .whisper-picked {
+    display: none;
+    margin-top: 10px;
+    padding-top: 9px;
+    border-top: 1px solid var(--border);
+  }
+  .whisper-picked.active { display: block; }
+  .whisper-file-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    margin-bottom: 8px;
+  }
+  .whisper-fname {
+    color: var(--cyan);
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .whisper-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .whisper-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .whisper-check input { accent-color: var(--yellow); cursor: pointer; }
+  .whisper-prog {
+    display: none;
+    margin-top: 9px;
+  }
+  .whisper-prog.active { display: block; }
+  .whisper-ok {
+    display: none;
+    margin-top: 8px;
+    font-size: 11.5px;
+    color: var(--ok);
+    font-weight: 600;
+  }
+  .whisper-ok.active { display: block; }
+
+  .modal-divider {
+    border: none;
+    border-top: 1px solid var(--border-strong);
+    margin: 16px 0;
+  }
+  .modal-section-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--text);
+    margin-bottom: 3px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
   /* Controls */
   .control-group { margin-top: 16px; }
 
@@ -947,8 +1052,57 @@
   <div>
     <div class="card">
       <div class="section-head">
-        <span class="section-title">1. Load Subtitles</span>
+        <span class="section-title">1. Load Subtitles or Video</span>
         <button class="btn-ghost" onclick="refreshSources()" title="Refresh Sources folder">↻ Refresh Sources</button>
+      </div>
+
+      <div class="whisper-box" id="whisperBox">
+        <div class="whisper-top">
+          <div>
+            <div class="whisper-title">
+              <span>Video → Exact German Captions</span>
+              <span class="whisper-badge">Groq Whisper · ~15s</span>
+            </div>
+            <div class="whisper-sub" id="whisperSub">Extract word-for-word German .srt directly from your episode (.ts, .mkv, .mp4)</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="btn-secondary" id="pickVideoBtn" style="padding:7px 11px;font-size:12px;border-color:rgba(255,230,120,0.4);color:var(--yellow);" onclick="pickVideoForCaptions()">
+              Select Video...
+            </button>
+          </div>
+        </div>
+
+        <div class="whisper-picked" id="whisperPicked">
+          <div class="whisper-file-row">
+            <span class="whisper-fname" id="whisperFileName"></span>
+            <span style="font-size:11px;color:var(--muted);flex-shrink:0;" id="whisperFileMeta"></span>
+          </div>
+          <div id="whisperAudioRow" style="display:none;margin-bottom:8px;">
+            <select id="whisperAudioSelect" style="padding:6px 10px;font-size:12px;"></select>
+          </div>
+          <div class="whisper-controls">
+            <label class="whisper-check">
+              <input type="checkbox" id="autoGlossAfter" checked />
+              Auto-generate Fast Gloss right after
+            </label>
+            <div style="display:flex;gap:6px;">
+              <button class="btn-ghost" style="padding:5px 9px;font-size:11.5px;" onclick="clearPickedVideo()">Clear</button>
+              <button class="btn-primary" id="transcribeBtn" style="width:auto;padding:7px 14px;font-size:12px;" onclick="startTranscribe()">
+                ⚡ Transcribe German
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="whisper-prog" id="whisperProg">
+          <div class="progress-top" style="margin-bottom:6px;font-size:12px;">
+            <span id="whisperProgMsg">Preparing audio...</span>
+            <button class="btn-ghost" style="padding:3px 8px;font-size:11px;" onclick="cancelTranscribe()">Cancel</button>
+          </div>
+          <div class="progress-track"><div class="progress-fill" id="whisperProgFill"></div></div>
+        </div>
+
+        <div class="whisper-ok" id="whisperOk"></div>
       </div>
 
       <div class="sources-bar" id="sourcesBar" style="display:none;">
@@ -1142,11 +1296,15 @@
 
 <!-- Settings Modal -->
 <div class="modal-backdrop" id="settingsModal" onclick="if(event.target===this) closeSettings()">
-  <div class="modal">
-    <h2>Gemini API Settings</h2>
-    <p class="sub">
-      Uses your free Google AI Studio key (0 Antigravity tokens).
-      Get a free key at <a class="helper-link" href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com</a>.
+  <div class="modal" style="max-width:520px;max-height:92vh;overflow-y:auto;">
+    <h2>API Settings</h2>
+    <p class="sub" style="margin-bottom:14px;">
+      Keys are saved locally in <code style="color:var(--muted);">KinoKlar\config.json</code> on your PC only.
+    </p>
+
+    <div class="modal-section-title">1. Gemini API <span class="whisper-badge" style="background:rgba(124,232,255,0.14);color:var(--cyan);">Fast-Gloss DE → FR</span></div>
+    <p class="sub" style="margin-bottom:10px;">
+      Free key at <a class="helper-link" href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com</a> (0 Antigravity tokens).
     </p>
 
     <div class="field">
@@ -1154,29 +1312,50 @@
       <div class="input-row">
         <input type="password" id="apiKeyInput" placeholder="Paste your AQ.... or AIza... key" autocomplete="off" />
         <button class="btn-secondary" onclick="toggleKeyVis()" id="visBtn" style="padding:0 12px;">Show</button>
+        <button class="btn-primary" style="width:auto;padding:8px 13px;font-size:12px;flex-shrink:0;" id="testKeyBtn" onclick="testAndSaveKey()">
+          Test & Save
+        </button>
       </div>
       <div class="key-feedback" id="keyFeedback"></div>
     </div>
 
-    <div class="field">
+    <div class="field" style="margin-bottom:4px;">
       <label for="modelSelect">Gemini Model (Auto-discovered Free Flash Models)</label>
       <select id="modelSelect">
         <option value="">Auto (Best Free Flash)</option>
       </select>
     </div>
 
-    <div style="font-size:11.5px;color:var(--dim);line-height:1.45;">
-      Saved locally in <code style="color:var(--muted);">KinoKlar\config.json</code> on your PC only.
+    <hr class="modal-divider" />
+
+    <div class="modal-section-title">2. Groq API <span class="whisper-badge">15s Video → German Captions</span></div>
+    <p class="sub" style="margin-bottom:10px;">
+      Free Whisper key at <a class="helper-link" href="https://console.groq.com/keys" target="_blank">console.groq.com/keys</a> (no credit card required).
+    </p>
+
+    <div class="field">
+      <label for="groqKeyInput">Groq API Key</label>
+      <div class="input-row">
+        <input type="password" id="groqKeyInput" placeholder="Paste your gsk_... key" autocomplete="off" />
+        <button class="btn-secondary" onclick="toggleGroqKeyVis()" id="groqVisBtn" style="padding:0 12px;">Show</button>
+        <button class="btn-primary" style="width:auto;padding:8px 13px;font-size:12px;flex-shrink:0;" id="testGroqBtn" onclick="testAndSaveGroqKey()">
+          Test & Save
+        </button>
+      </div>
+      <div class="key-feedback" id="groqFeedback"></div>
+    </div>
+
+    <div class="field" style="margin-bottom:4px;">
+      <label for="groqModelSelect">Groq Whisper Model</label>
+      <select id="groqModelSelect">
+        <option value="whisper-large-v3-turbo">★ whisper-large-v3-turbo (Fastest · ~15s/ep)</option>
+        <option value="whisper-large-v3">whisper-large-v3 (Max accuracy · ~30s/ep)</option>
+      </select>
     </div>
 
     <div class="modal-footer">
       <span class="modal-sig">KinoKlar · by Gilbert</span>
-      <div style="display:flex;gap:8px;">
-        <button class="btn-ghost" onclick="closeSettings()">Close</button>
-        <button class="btn-primary" style="width:auto;padding:9px 16px;font-size:13px;" id="testKeyBtn" onclick="testAndSaveKey()">
-          Test & Save Key
-        </button>
-      </div>
+      <button class="btn-secondary" onclick="closeSettings()">Done</button>
     </div>
   </div>
 </div>
@@ -1221,6 +1400,12 @@ const state = {
   fontScale: "medium",
   hasKey: false,
   model: "",
+  hasGroqKey: false,
+  groqModel: "whisper-large-v3-turbo",
+  ffmpegFound: true,
+  pickedVideo: null,
+  transcribeJobId: null,
+  transcribeTimer: null,
   jobId: null,
   pollTimer: null,
   lastOutputName: null,
@@ -1767,9 +1952,157 @@ function openRulesFile() {
   fetch("/api/open-rules", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {});
 }
 
-async function openSettings() {
+async function pickVideoForCaptions() {
+  hideError();
+  if (!state.hasGroqKey) {
+    showError("Paste your free Groq API key first (takes 10 seconds at console.groq.com/keys).", true);
+    openSettings("groq");
+    return;
+  }
+  const btn = document.getElementById("pickVideoBtn");
+  btn.disabled = true;
+  btn.textContent = "Opening...";
+  try {
+    const res = await fetch("/api/pick-video", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Could not open video file");
+    if (data.cancelled || !data.video) return;
+    state.pickedVideo = data.video;
+    document.getElementById("whisperFileName").textContent = data.video.name;
+    document.getElementById("whisperFileName").title = data.video.path;
+    document.getElementById("whisperFileMeta").textContent = `${data.video.duration_str} · ${data.video.size_mb} MB`;
+    const audioRow = document.getElementById("whisperAudioRow");
+    const audioSel = document.getElementById("whisperAudioSelect");
+    audioSel.innerHTML = "";
+    const streams = data.video.audio_streams || [];
+    if (streams.length > 1) {
+      for (const s of streams) {
+        const opt = document.createElement("option");
+        opt.value = s.audio_idx;
+        opt.textContent = s.label;
+        if (s.audio_idx === data.video.default_audio_idx) opt.selected = true;
+        audioSel.appendChild(opt);
+      }
+      audioRow.style.display = "block";
+    } else {
+      audioRow.style.display = "none";
+    }
+    document.getElementById("whisperOk").classList.remove("active");
+    document.getElementById("whisperPicked").classList.add("active");
+  } catch (e) {
+    showError(e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = state.pickedVideo ? "Change Video..." : "Select Video...";
+  }
+}
+
+function clearPickedVideo() {
+  state.pickedVideo = null;
+  document.getElementById("whisperPicked").classList.remove("active");
+  document.getElementById("whisperOk").classList.remove("active");
+  document.getElementById("pickVideoBtn").textContent = "Select Video...";
+}
+
+async function startTranscribe() {
+  hideError();
+  if (!state.hasGroqKey) {
+    openSettings("groq");
+    return;
+  }
+  if (!state.pickedVideo) {
+    await pickVideoForCaptions();
+    if (!state.pickedVideo) return;
+  }
+  const audioSel = document.getElementById("whisperAudioSelect");
+  const audioIdx = audioSel && audioSel.options.length ? parseInt(audioSel.value || "0", 10) : (state.pickedVideo.default_audio_idx || 0);
+
+  document.getElementById("transcribeBtn").disabled = true;
+  document.getElementById("pickVideoBtn").disabled = true;
+  document.getElementById("whisperOk").classList.remove("active");
+  document.getElementById("whisperProg").classList.add("active");
+  document.getElementById("whisperProgFill").style.width = "6%";
+  document.getElementById("whisperProgMsg").textContent = "Extracting audio with FFmpeg...";
+
+  try {
+    const res = await fetch("/api/transcribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        video_path: state.pickedVideo.path,
+        audio_idx: audioIdx,
+        groq_model: state.groqModel,
+        language: "de"
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Failed to start transcription");
+    state.transcribeJobId = data.job_id;
+    pollTranscribeJob();
+  } catch (e) {
+    resetTranscribeUI();
+    showError(e.message, (e.message || "").toLowerCase().includes("groq"));
+  }
+}
+
+async function pollTranscribeJob() {
+  if (!state.transcribeJobId) return;
+  try {
+    const res = await fetch(`/api/job/${state.transcribeJobId}`);
+    const job = await res.json();
+    document.getElementById("whisperProgFill").style.width = `${job.percent || 0}%`;
+    document.getElementById("whisperProgMsg").textContent = job.message || "Transcribing...";
+
+    if (job.status === "done") {
+      state.transcribeJobId = null;
+      resetTranscribeUI();
+      setLoadedFile("de", job.de_name, job.de_text, job.de_count, job.inspection);
+      // Clear stale French file from a previous episode so it never misaligns!
+      if (state.frName) clearFile({ stopPropagation: () => {} }, "fr");
+      const okEl = document.getElementById("whisperOk");
+      okEl.textContent = `✓ ${job.de_count} word-for-word German captions extracted in ${job.elapsed_s}s (${job.de_name})`;
+      okEl.classList.add("active");
+      refreshSources();
+      if (document.getElementById("autoGlossAfter").checked && state.hasKey && state.mode === "gloss") {
+        startGenerate();
+      }
+      return;
+    }
+
+    if (job.status === "error") {
+      state.transcribeJobId = null;
+      resetTranscribeUI();
+      showError(job.message || "Transcription failed.", (job.message || "").toLowerCase().includes("groq"));
+      return;
+    }
+
+    state.transcribeTimer = setTimeout(pollTranscribeJob, 700);
+  } catch {
+    state.transcribeJobId = null;
+    resetTranscribeUI();
+    showError("Connection lost to local backend.");
+  }
+}
+
+async function cancelTranscribe() {
+  if (!state.transcribeJobId) return;
+  await fetch(`/api/cancel/${state.transcribeJobId}`, { method: "POST" }).catch(() => {});
+}
+
+function resetTranscribeUI() {
+  clearTimeout(state.transcribeTimer);
+  document.getElementById("whisperProg").classList.remove("active");
+  document.getElementById("transcribeBtn").disabled = false;
+  document.getElementById("pickVideoBtn").disabled = false;
+}
+
+async function openSettings(focusTarget = null) {
   document.getElementById("settingsModal").classList.add("open");
   document.getElementById("keyFeedback").textContent = "";
+  document.getElementById("groqFeedback").textContent = "";
+  if (focusTarget === "groq") {
+    setTimeout(() => document.getElementById("groqKeyInput").focus(), 60);
+  }
   if (state.hasKey) {
     try {
       const res = await fetch("/api/models");
@@ -1793,14 +2126,29 @@ document.getElementById("modelSelect").addEventListener("change", () => {
   }
 });
 
-function closeSettings() {
-  const chosenModel = document.getElementById("modelSelect").value;
-  if (chosenModel !== state.model) {
-    state.model = chosenModel;
+document.getElementById("groqModelSelect").addEventListener("change", () => {
+  const chosen = document.getElementById("groqModelSelect").value;
+  if (chosen !== state.groqModel) {
+    state.groqModel = chosen;
     fetch("/api/config", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: chosenModel })
+      body: JSON.stringify({ groq_model: chosen })
+    }).then(loadConfig).catch(() => {});
+  }
+});
+
+function closeSettings() {
+  const chosenModel = document.getElementById("modelSelect").value;
+  const chosenGroq = document.getElementById("groqModelSelect").value;
+  const updates = {};
+  if (chosenModel !== state.model) { state.model = chosenModel; updates.model = chosenModel; }
+  if (chosenGroq !== state.groqModel) { state.groqModel = chosenGroq; updates.groq_model = chosenGroq; }
+  if (Object.keys(updates).length) {
+    fetch("/api/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(updates)
     }).then(loadConfig).catch(() => {});
   }
   document.getElementById("settingsModal").classList.remove("open");
@@ -1812,6 +2160,48 @@ function toggleKeyVis() {
   const showing = inp.type === "text";
   inp.type = showing ? "password" : "text";
   btn.textContent = showing ? "Show" : "Hide";
+}
+
+function toggleGroqKeyVis() {
+  const inp = document.getElementById("groqKeyInput");
+  const btn = document.getElementById("groqVisBtn");
+  const showing = inp.type === "text";
+  inp.type = showing ? "password" : "text";
+  btn.textContent = showing ? "Show" : "Hide";
+}
+
+async function testAndSaveGroqKey() {
+  const btn = document.getElementById("testGroqBtn");
+  const fb = document.getElementById("groqFeedback");
+  const rawKey = document.getElementById("groqKeyInput").value.trim();
+  const groqModel = document.getElementById("groqModelSelect").value;
+  btn.disabled = true;
+  btn.textContent = "Testing...";
+  fb.className = "key-feedback";
+  fb.textContent = "Checking Groq API key...";
+
+  try {
+    const res = await fetch("/api/test-groq-key", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ groq_api_key: rawKey, groq_model: groqModel })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || "Groq key test failed");
+    state.hasGroqKey = true;
+    state.groqModel = data.selected_model || groqModel;
+    document.getElementById("groqKeyInput").value = "";
+    document.getElementById("groqKeyInput").placeholder = `Saved (${data.masked_key}) — paste new key to replace`;
+    fb.className = "key-feedback ok";
+    fb.textContent = `✓ Groq connected! Ready for 15-second Whisper captions (${state.groqModel}).`;
+    await loadConfig();
+  } catch (e) {
+    fb.className = "key-feedback err";
+    fb.textContent = e.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Test & Save";
+  }
 }
 
 function populateModels(models, selected) {
@@ -1866,6 +2256,9 @@ async function loadConfig() {
     const cfg = await res.json();
     state.hasKey = cfg.has_key;
     state.model = cfg.model || "";
+    state.hasGroqKey = !!cfg.has_groq_key;
+    state.groqModel = cfg.groq_model || "whisper-large-v3-turbo";
+    state.ffmpegFound = cfg.ffmpeg_found !== false;
     state.mode = cfg.mode || "gloss";
     state.level = cfg.level || "A2-B1";
     state.fontScale = cfg.font_scale || "medium";
@@ -1876,7 +2269,8 @@ async function loadConfig() {
     if (cfg.has_key) {
       pill.classList.remove("needs-key");
       dot.classList.add("ok");
-      txt.textContent = cfg.model ? `API Ready · ${cfg.model}` : "API Ready · Auto Flash";
+      const gemPart = cfg.model || "Auto Flash";
+      txt.textContent = cfg.has_groq_key ? `${gemPart} · Groq ✓` : `API Ready · ${gemPart}`;
       document.getElementById("apiKeyInput").placeholder = `Saved (${cfg.masked_key}) — paste new key to replace`;
       if (cfg.model) {
         const sel = document.getElementById("modelSelect");
@@ -1893,7 +2287,19 @@ async function loadConfig() {
     } else {
       pill.classList.add("needs-key");
       dot.classList.remove("ok");
-      txt.textContent = "Set Gemini API Key";
+      txt.textContent = "Set API Keys";
+    }
+
+    const groqSel = document.getElementById("groqModelSelect");
+    if (groqSel && cfg.groq_model) groqSel.value = cfg.groq_model;
+    if (cfg.has_groq_key) {
+      document.getElementById("groqKeyInput").placeholder = `Saved (${cfg.masked_groq_key}) — paste new key to replace`;
+      document.getElementById("whisperSub").textContent = state.ffmpegFound
+        ? `Ready (${state.groqModel}) — pick your episode (.ts, .mkv, .mp4) for word-for-word German captions`
+        : "Groq ready — FFmpeg not detected yet";
+    } else {
+      document.getElementById("whisperSub").textContent =
+        "Extract word-for-word German .srt directly from your episode (requires free Groq key)";
     }
 
     if (cfg.rules) {

@@ -6,9 +6,11 @@ import json
 import math
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -34,8 +36,16 @@ ICON_PNG_256 = ASSETS_DIR / "kinoklar_256.png"
 ICON_PNG_512 = ASSETS_DIR / "kinoklar_logo.png"
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
+GROQ_API_BASE = "https://api.groq.com/openai/v1"
+GROQ_DEFAULT_MODEL = "whisper-large-v3-turbo"
+GROQ_WHISPER_MODELS = [
+    {"id": "whisper-large-v3-turbo", "label": "whisper-large-v3-turbo (Fastest · ~15s/ep)", "recommended": True},
+    {"id": "whisper-large-v3", "label": "whisper-large-v3 (Max accuracy · ~30s/ep)", "recommended": False},
+]
 MAX_CUES_PER_CHUNK = 90
 MAX_OUTPUT_TOKENS = 65536
+GROQ_SINGLE_CALL_MAX_SEC = 3000  # ~50 min at 48kbps mono MP3 (~18 MB < 25 MB limit)
+GROQ_CHUNK_SEC = 1800            # 30-min chunks for full movies (~10.8 MB each)
 
 SAFETY_SETTINGS_NONE = [
     {"category": "HARM_CATEGORY_HARASSMENT", "threshold": "BLOCK_NONE"},
@@ -85,6 +95,8 @@ def load_config() -> dict:
     defaults = {
         "api_key": "",
         "model": "",
+        "groq_api_key": "",
+        "groq_model": GROQ_DEFAULT_MODEL,
         "level": "A2-B1",
         "mode": "gloss",
         "font_scale": "medium",
@@ -102,13 +114,14 @@ def load_config() -> dict:
 
 def save_config(updates: dict) -> dict:
     cfg = load_config()
-    for k in ("model", "level", "mode", "font_scale", "output_dir", "sources_dir"):
+    for k in ("model", "groq_model", "level", "mode", "font_scale", "output_dir", "sources_dir"):
         if k in updates and updates[k] is not None:
             cfg[k] = str(updates[k]).strip()
-    if "api_key" in updates and updates["api_key"] is not None:
-        raw = str(updates["api_key"]).strip()
-        if raw == "" or not raw.startswith("••"):
-            cfg["api_key"] = raw
+    for secret_k in ("api_key", "groq_api_key"):
+        if secret_k in updates and updates[secret_k] is not None:
+            raw = str(updates[secret_k]).strip()
+            if raw == "" or not raw.startswith("••"):
+                cfg[secret_k] = raw
     CONFIG_PATH.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
     return cfg
 
@@ -1462,6 +1475,526 @@ def list_recent_outputs():
     ]
 
 
+def _no_window_flags() -> int:
+    return getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+
+
+def find_ffmpeg():
+    found = shutil.which("ffmpeg")
+    if found:
+        return Path(found)
+    appdata = os.environ.get("APPDATA", "")
+    localapp = os.environ.get("LOCALAPPDATA", "")
+    candidates = [
+        APP_DIR / "ffmpeg" / "ffmpeg.exe",
+        Path(appdata) / "Subtitle Edit" / "ffmpeg" / "ffmpeg.exe",
+        Path(appdata) / "Subtitle Edit" / "ffmpeg.exe",
+        Path(localapp) / "Subtitle Edit" / "ffmpeg" / "ffmpeg.exe",
+        Path(localapp) / "Subtitle Edit" / "ffmpeg.exe",
+        Path(r"C:\Program Files\Subtitle Edit\ffmpeg\ffmpeg.exe"),
+        Path(r"C:\ffmpeg\bin\ffmpeg.exe"),
+        Path(r"C:\ffmpeg\ffmpeg.exe"),
+    ]
+    for c in candidates:
+        if str(c) and c.is_file():
+            return c
+    return None
+
+
+def probe_media_file(video_path: Path) -> dict:
+    ff = find_ffmpeg()
+    if not ff:
+        raise RuntimeError(
+            "FFmpeg not found on this PC. Install FFmpeg (or let Subtitle Edit download it) and try again."
+        )
+    proc = subprocess.run(
+        [str(ff), "-hide_banner", "-i", str(video_path)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=_no_window_flags(),
+        timeout=25,
+    )
+    info = proc.stderr or ""
+    dur_sec = 0.0
+    m_dur = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", info)
+    if m_dur:
+        dur_sec = int(m_dur.group(1)) * 3600 + int(m_dur.group(2)) * 60 + float(m_dur.group(3))
+
+    streams = []
+    audio_idx = 0
+    for line in info.splitlines():
+        m = re.search(r"Stream #(\d+:\d+)(?:\(([^)]+)\))?(?:\[[^\]]+\])?:\s*Audio:\s*(.+)", line)
+        if m:
+            spec, lang, desc = m.group(1), (m.group(2) or "und").lower(), m.group(3).strip()
+            codec = desc.split(",")[0].split()[0]
+            short_desc = ", ".join(p.strip() for p in desc.split(",")[:3])
+            streams.append(
+                {
+                    "audio_idx": audio_idx,
+                    "spec": spec,
+                    "lang": lang,
+                    "codec": codec,
+                    "label": f"Track {audio_idx + 1} ({lang}) · {short_desc}",
+                }
+            )
+            audio_idx += 1
+
+    # Prefer German audio track automatically if multiple tracks exist
+    default_idx = 0
+    for s in streams:
+        if s["lang"] in ("de", "deu", "ger", "german", "deutsch"):
+            default_idx = s["audio_idx"]
+            break
+
+    return {
+        "path": str(video_path),
+        "name": video_path.name,
+        "size_mb": round(video_path.stat().st_size / (1024 * 1024), 1),
+        "duration_sec": round(dur_sec, 1),
+        "duration_str": ms_to_mmss(int(dur_sec * 1000)) if dur_sec > 0 else "Unknown",
+        "audio_streams": streams,
+        "default_audio_idx": default_idx,
+    }
+
+
+def pick_local_video_file() -> str:
+    script = (
+        "import tkinter as tk\n"
+        "from tkinter import filedialog\n"
+        "root = tk.Tk()\n"
+        "root.withdraw()\n"
+        "root.attributes('-topmost', True)\n"
+        "p = filedialog.askopenfilename(\n"
+        "    title='Select German Video or Audio File — KinoKlar',\n"
+        "    filetypes=[\n"
+        "        ('Video & Audio Files', '*.mkv *.mp4 *.ts *.avi *.mov *.m4v *.webm *.mp3 *.wav *.m4a *.flac'),\n"
+        "        ('All Files', '*.*'),\n"
+        "    ]\n"
+        ")\n"
+        "print(p or '', end='')\n"
+    )
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+        creationflags=_no_window_flags(),
+        timeout=300,
+    )
+    return (proc.stdout or "").strip()
+
+
+def groq_test_key(api_key: str) -> list:
+    url = f"{GROQ_API_BASE}/models"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "User-Agent": "KinoKlar/2.0",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    avail_ids = {m.get("id", "") for m in data.get("data", [])}
+    whisper_models = [m for m in GROQ_WHISPER_MODELS if m["id"] in avail_ids]
+    return whisper_models or list(GROQ_WHISPER_MODELS)
+
+
+def _build_multipart_form(fields: list, files: list) -> tuple:
+    boundary = f"----KinoKlarBoundary{uuid.uuid4().hex}"
+    chunks = []
+    for name, val in fields:
+        chunks.append(f"--{boundary}\r\n".encode("utf-8"))
+        chunks.append(f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode("utf-8"))
+        chunks.append(f"{val}\r\n".encode("utf-8"))
+    for name, filename, content_type, data in files:
+        safe_fn = filename.replace('"', "_")
+        chunks.append(f"--{boundary}\r\n".encode("utf-8"))
+        chunks.append(
+            f'Content-Disposition: form-data; name="{name}"; filename="{safe_fn}"\r\n'.encode("utf-8")
+        )
+        chunks.append(f"Content-Type: {content_type}\r\n\r\n".encode("utf-8"))
+        chunks.append(data)
+        chunks.append(b"\r\n")
+    chunks.append(f"--{boundary}--\r\n".encode("utf-8"))
+    return f"multipart/form-data; boundary={boundary}", b"".join(chunks)
+
+
+def groq_transcribe_mp3(
+    api_key: str,
+    model_id: str,
+    mp3_bytes: bytes,
+    filename: str,
+    language: str,
+    cancel_event: threading.Event,
+    on_status=None,
+) -> dict:
+    url = f"{GROQ_API_BASE}/audio/transcriptions"
+    fields = [
+        ("model", model_id),
+        ("language", language),
+        ("response_format", "verbose_json"),
+        ("temperature", "0"),
+        ("timestamp_granularities[]", "segment"),
+        ("timestamp_granularities[]", "word"),
+    ]
+    ctype, body = _build_multipart_form(fields, [("file", filename, "audio/mpeg", mp3_bytes)])
+
+    last_err = None
+    for attempt in range(5):
+        if cancel_event.is_set():
+            raise RuntimeError("Cancelled by user")
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": ctype,
+                "User-Agent": "KinoKlar/2.0",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=240) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            err_body = ""
+            try:
+                err_body = e.read().decode("utf-8", errors="replace")
+            except Exception:
+                pass
+            if e.code in (429, 500, 502, 503):
+                wait_s = _extract_retry_seconds(err_body, getattr(e, "headers", None), attempt)
+                last_err = f"Groq HTTP {e.code} (rate limit/busy) — waiting {wait_s}s (retry {attempt + 1}/5)..."
+                if on_status:
+                    on_status(last_err)
+                for _ in range(wait_s * 2):
+                    if cancel_event.is_set():
+                        raise RuntimeError("Cancelled by user")
+                    time.sleep(0.5)
+                continue
+            msg = f"Groq API error HTTP {e.code}"
+            try:
+                detail = json.loads(err_body).get("error", {}).get("message")
+                if detail:
+                    msg = f"{msg}: {detail}"
+            except Exception:
+                if err_body:
+                    msg = f"{msg}: {err_body[:250]}"
+            raise RuntimeError(msg) from e
+        except (urllib.error.URLError, TimeoutError, socket.timeout) as e:
+            last_err = f"Groq network error ({getattr(e, 'reason', e)}) — retrying..."
+            if on_status:
+                on_status(last_err)
+            for _ in range(6):
+                if cancel_event.is_set():
+                    raise RuntimeError("Cancelled by user")
+                time.sleep(0.5)
+            continue
+    raise RuntimeError(last_err or "Groq transcription failed after retries.")
+
+
+HALLUCINATION_RE = re.compile(
+    r"(?:untertitel\s+(?:der|von)|amara\.org|vielen\s+dank\s+fürs\s+zuschauen|"
+    r"danke\s+fürs\s+zuschauen|abonnieren|copyright\s+(?:wdr|swr|zdf|ard|ndr|br)|"
+    r"untertitelung|www\.[a-z0-9\-]+\.[a-z]{2,})",
+    re.IGNORECASE,
+)
+
+
+def _wrap_caption_lines(text: str, max_line: int = 42) -> list:
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) <= max_line:
+        return [text]
+    words = text.split(" ")
+    # Find split closest to middle so both lines are visually balanced
+    best_split = None
+    best_score = 10**9
+    for i in range(1, len(words)):
+        l1 = " ".join(words[:i])
+        l2 = " ".join(words[i:])
+        if len(l1) <= max_line + 4 and len(l2) <= max_line + 4:
+            score = abs(len(l1) - len(l2))
+            if score < best_score:
+                best_score = score
+                best_split = (l1, l2)
+    if best_split:
+        return [best_split[0], best_split[1]]
+    mid = len(words) // 2
+    return [" ".join(words[:mid]), " ".join(words[mid:])]
+
+
+def _split_long_segment_with_words(seg_text: str, seg_start: float, seg_end: float, seg_words: list) -> list:
+    """Split long Whisper segments into crisp broadcast-length captions (<= 80 chars, <= 6s)."""
+    clean = re.sub(r"\s+", " ", seg_text).strip()
+    if not clean:
+        return []
+    if len(clean) <= 82 and (seg_end - seg_start) <= 6.5:
+        return [(seg_start, seg_end, clean)]
+
+    # Use word timestamps if available to cut cleanly at punctuation or length limits
+    if seg_words and len(seg_words) >= 4:
+        chunks = []
+        cur_words = []
+        cur_len = 0
+        for idx, w in enumerate(seg_words):
+            wt = str(w.get("word", "")).strip()
+            if not wt:
+                continue
+            cur_words.append(w)
+            cur_len += len(wt) + (1 if cur_len else 0)
+            dur = float(w.get("end", seg_end)) - float(cur_words[0].get("start", seg_start))
+            at_punct = bool(re.search(r"[.!?…]$", wt))
+            at_comma = wt.endswith(",") and cur_len >= 42
+            is_last = idx == len(seg_words) - 1
+            if is_last or (at_punct and cur_len >= 22) or at_comma or cur_len >= 76 or dur >= 5.5:
+                txt = " ".join(str(x.get("word", "")).strip() for x in cur_words).strip()
+                txt = re.sub(r"\s+([.,!?;:])", r"\1", txt)
+                s_t = float(cur_words[0].get("start", seg_start))
+                e_t = float(cur_words[-1].get("end", seg_end))
+                if txt:
+                    chunks.append((s_t, max(s_t + 0.4, e_t), txt))
+                cur_words = []
+                cur_len = 0
+        if chunks:
+            return chunks
+
+    # Fallback: proportional split on sentence boundary
+    parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+", clean) if p.strip()]
+    if len(parts) <= 1:
+        return [(seg_start, seg_end, clean)]
+    total_chars = max(1, sum(len(p) for p in parts))
+    out = []
+    cur_t = seg_start
+    total_dur = max(0.5, seg_end - seg_start)
+    for i, p in enumerate(parts):
+        frac = len(p) / total_chars
+        next_t = seg_end if i == len(parts) - 1 else cur_t + total_dur * frac
+        out.append((cur_t, next_t, p))
+        cur_t = next_t
+    return out
+
+
+def whisper_response_to_cues(resp: dict, offset_sec: float = 0.0) -> list:
+    segments = resp.get("segments") or []
+    all_words = resp.get("words") or []
+    raw_cues = []
+
+    w_ptr = 0
+    n_words = len(all_words)
+    for seg in segments:
+        txt = re.sub(r"\s+", " ", str(seg.get("text", ""))).strip()
+        if not txt:
+            continue
+        no_speech = float(seg.get("no_speech_prob") or 0.0)
+        comp_ratio = float(seg.get("compression_ratio") or 1.0)
+        if no_speech > 0.85 or comp_ratio > 2.4:
+            continue
+        if no_speech > 0.45 and HALLUCINATION_RE.search(txt):
+            continue
+        s_t = float(seg.get("start") or 0.0)
+        e_t = float(seg.get("end") or (s_t + 1.0))
+        if e_t <= s_t:
+            e_t = s_t + 0.8
+
+        # Gather words falling inside this segment window
+        seg_words = []
+        while w_ptr < n_words and float(all_words[w_ptr].get("end", 0.0)) < s_t - 0.15:
+            w_ptr += 1
+        k = w_ptr
+        while k < n_words and float(all_words[k].get("start", 0.0)) <= e_t + 0.15:
+            seg_words.append(all_words[k])
+            k += 1
+
+        for cs, ce, ctxt in _split_long_segment_with_words(txt, s_t, e_t, seg_words):
+            raw_cues.append((offset_sec + cs, offset_sec + ce, ctxt))
+
+    return raw_cues
+
+
+def ms_to_srt_ts(ms: int) -> str:
+    ms = max(0, int(round(ms)))
+    h = ms // 3600000
+    m = (ms % 3600000) // 60000
+    s = (ms % 60000) // 1000
+    rem = ms % 1000
+    return f"{h:02d}:{m:02d}:{s:02d},{rem:03d}"
+
+
+def build_srt_from_raw_cues(raw_cues: list) -> str:
+    # Sort, remove exact duplicate neighbor loops, clamp overlaps, wrap cleanly
+    raw_cues.sort(key=lambda x: x[0])
+    cleaned = []
+    for s_sec, e_sec, txt in raw_cues:
+        if cleaned and cleaned[-1][2].lower() == txt.lower() and (s_sec - cleaned[-1][1]) < 1.5:
+            continue
+        cleaned.append([int(round(s_sec * 1000)), int(round(e_sec * 1000)), txt])
+
+    for i in range(len(cleaned)):
+        s_ms, e_ms, _ = cleaned[i]
+        if e_ms < s_ms + 700:
+            e_ms = s_ms + 900
+        if i + 1 < len(cleaned):
+            next_s = cleaned[i + 1][0]
+            if e_ms > next_s - 40:
+                e_ms = max(s_ms + 300, next_s - 40)
+        cleaned[i][1] = e_ms
+
+    blocks = []
+    for idx, (s_ms, e_ms, txt) in enumerate(cleaned, 1):
+        lines = _wrap_caption_lines(txt, max_line=42)
+        blocks.append(f"{idx}\n{ms_to_srt_ts(s_ms)} --> {ms_to_srt_ts(e_ms)}\n" + "\n".join(lines))
+    return "\n\n".join(blocks) + "\n"
+
+
+def run_transcribe_job(job_id: str, params: dict, cancel_event: threading.Event):
+    def update(**kw):
+        with JOBS_LOCK:
+            JOBS[job_id].update(kw)
+
+    t0 = time.time()
+    try:
+        cfg = load_config()
+        groq_key = cfg.get("groq_api_key", "").strip()
+        if not groq_key:
+            raise RuntimeError("No Groq API key set. Open API Settings and paste your free Groq key from console.groq.com.")
+
+        ff = find_ffmpeg()
+        if not ff:
+            raise RuntimeError("FFmpeg not found on this PC.")
+
+        video_path = Path(str(params.get("video_path") or "").strip())
+        if not video_path.exists() or not video_path.is_file():
+            raise RuntimeError("Selected video/audio file not found.")
+
+        model_id = str(params.get("groq_model") or cfg.get("groq_model") or GROQ_DEFAULT_MODEL).strip()
+        audio_idx = int(params.get("audio_idx") or 0)
+        language = str(params.get("language") or "de").strip()
+
+        update(status="running", percent=6, message=f"Inspecting media streams for {video_path.name}...")
+        info = probe_media_file(video_path)
+        dur_sec = float(info["duration_sec"] or 0.0)
+
+        # Decide single MP3 extract vs chunked 30-min extracts (stays well under Groq's 25 MB limit)
+        if dur_sec <= 0 or dur_sec <= GROQ_SINGLE_CALL_MAX_SEC:
+            ranges = [(0.0, None)]
+        else:
+            ranges = []
+            pos = 0.0
+            while pos < dur_sec:
+                ranges.append((pos, GROQ_CHUNK_SEC))
+                pos += GROQ_CHUNK_SEC
+
+        all_raw_cues = []
+        with tempfile.TemporaryDirectory(prefix="kinoklar_audio_") as tmpdir:
+            tmp = Path(tmpdir)
+            for idx, (start_s, span_s) in enumerate(ranges):
+                if cancel_event.is_set():
+                    raise RuntimeError("Cancelled by user")
+
+                part_lbl = f" (part {idx + 1}/{len(ranges)})" if len(ranges) > 1 else ""
+                base_pct = 12 + int((idx / len(ranges)) * 75)
+                update(
+                    percent=base_pct,
+                    message=f"Extracting lightweight mono MP3 audio with FFmpeg{part_lbl}...",
+                )
+
+                mp3_path = tmp / f"audio_{idx}.mp3"
+                cmd = [str(ff), "-y", "-hide_banner", "-loglevel", "error"]
+                if start_s > 0:
+                    cmd += ["-ss", f"{start_s:.2f}"]
+                cmd += ["-i", str(video_path)]
+                if span_s is not None:
+                    cmd += ["-t", f"{span_s:.2f}"]
+                if info["audio_streams"]:
+                    cmd += ["-map", f"0:a:{audio_idx}"]
+                cmd += ["-vn", "-ac", "1", "-ar", "16000", "-b:a", "48k", str(mp3_path)]
+
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    creationflags=_no_window_flags(),
+                    timeout=300,
+                )
+                if proc.returncode != 0 or not mp3_path.exists():
+                    raise RuntimeError(f"FFmpeg audio extraction failed: {(proc.stderr or '')[:250]}")
+
+                mp3_bytes = mp3_path.read_bytes()
+                size_mb = len(mp3_bytes) / (1024 * 1024)
+                if size_mb > 24.5:
+                    # Re-encode at 32k mono if unexpectedly close to 25 MB
+                    cmd_small = [
+                        str(ff), "-y", "-hide_banner", "-loglevel", "error",
+                        "-i", str(mp3_path), "-ac", "1", "-ar", "16000", "-b:a", "32k",
+                        str(tmp / f"audio_{idx}_32k.mp3"),
+                    ]
+                    subprocess.run(cmd_small, capture_output=True, creationflags=_no_window_flags(), timeout=180)
+                    mp3_bytes = (tmp / f"audio_{idx}_32k.mp3").read_bytes()
+                    size_mb = len(mp3_bytes) / (1024 * 1024)
+
+                update(
+                    percent=base_pct + int(22 / len(ranges)),
+                    message=f"Transcribing German audio ({size_mb:.1f} MB) with Groq {model_id}{part_lbl}...",
+                )
+
+                def status_cb(msg, pct=base_pct + int(22 / len(ranges))):
+                    update(message=msg, percent=pct)
+
+                resp = groq_transcribe_mp3(
+                    groq_key,
+                    model_id,
+                    mp3_bytes,
+                    f"audio_{idx}.mp3",
+                    language,
+                    cancel_event,
+                    on_status=status_cb,
+                )
+                all_raw_cues.extend(whisper_response_to_cues(resp, offset_sec=start_s))
+
+        if not all_raw_cues:
+            raise RuntimeError("Groq Whisper returned no speech segments. Check that the selected audio track has German speech.")
+
+        update(percent=92, message="Formatting broadcast captions & saving -de.srt to Sources\\...")
+        srt_text = build_srt_from_raw_cues(all_raw_cues)
+
+        src_dir = Path(cfg.get("sources_dir") or str(DEFAULT_SOURCES_DIR))
+        src_dir.mkdir(parents=True, exist_ok=True)
+        clean_stem = re.sub(r'[<>:"/\\|?*]+', "_", video_path.stem).strip(" ._") or "episode"
+        if not re.search(r"[._\-\s](de|deu|ger|german|deutsch)$", clean_stem, re.IGNORECASE):
+            srt_name = f"{clean_stem}-de.srt"
+        else:
+            srt_name = f"{clean_stem}.srt"
+        srt_path = src_dir / srt_name
+        srt_path.write_text(srt_text, encoding="utf-8-sig", newline="\r\n")
+
+        insp = inspect_subtitles(srt_text, "", de_encoding="utf-8-sig")
+        elapsed = round(time.time() - t0, 1)
+
+        update(
+            status="done",
+            percent=100,
+            message=f"Transcribed {insp['de_count']} German captions in {elapsed}s -> {srt_name}",
+            de_name=srt_name,
+            de_text=srt_text,
+            de_count=insp["de_count"],
+            srt_path=str(srt_path),
+            elapsed_s=elapsed,
+            model=model_id,
+            inspection=insp,
+        )
+    except Exception as exc:
+        update(status="error", message=str(exc))
+
+
 class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
     daemon_threads = True
 
@@ -1536,6 +2069,11 @@ class AppHandler(BaseHTTPRequestHandler):
                     "has_key": bool(cfg.get("api_key")),
                     "masked_key": mask_key(cfg.get("api_key", "")),
                     "model": cfg.get("model", ""),
+                    "has_groq_key": bool(cfg.get("groq_api_key")),
+                    "masked_groq_key": mask_key(cfg.get("groq_api_key", "")),
+                    "groq_model": cfg.get("groq_model", GROQ_DEFAULT_MODEL),
+                    "groq_models": GROQ_WHISPER_MODELS,
+                    "ffmpeg_found": bool(find_ffmpeg()),
                     "level": cfg.get("level", "A2-B1"),
                     "mode": cfg.get("mode", "gloss"),
                     "font_scale": cfg.get("font_scale", "medium"),
@@ -1635,11 +2173,75 @@ class AppHandler(BaseHTTPRequestHandler):
                     "has_key": bool(cfg.get("api_key")),
                     "masked_key": mask_key(cfg.get("api_key", "")),
                     "model": cfg.get("model", ""),
+                    "has_groq_key": bool(cfg.get("groq_api_key")),
+                    "masked_groq_key": mask_key(cfg.get("groq_api_key", "")),
+                    "groq_model": cfg.get("groq_model", GROQ_DEFAULT_MODEL),
                     "level": cfg.get("level", "A2-B1"),
                     "mode": cfg.get("mode", "gloss"),
                     "font_scale": cfg.get("font_scale", "medium"),
                 }
             )
+            return
+
+        if path == "/api/test-groq-key":
+            raw_key = str(body.get("groq_api_key", "")).strip()
+            cfg = load_config()
+            key_to_test = raw_key if (raw_key and not raw_key.startswith("••")) else cfg.get("groq_api_key", "")
+            if not key_to_test:
+                self.send_json({"ok": False, "error": "Please enter your free Groq API key first."}, 400)
+                return
+            try:
+                models = groq_test_key(key_to_test)
+                chosen = str(body.get("groq_model") or cfg.get("groq_model") or GROQ_DEFAULT_MODEL).strip()
+                if not any(m["id"] == chosen for m in models):
+                    chosen = models[0]["id"]
+                new_cfg = save_config({"groq_api_key": key_to_test, "groq_model": chosen})
+                self.send_json(
+                    {
+                        "ok": True,
+                        "models": models,
+                        "selected_model": new_cfg.get("groq_model", GROQ_DEFAULT_MODEL),
+                        "masked_key": mask_key(key_to_test),
+                    }
+                )
+            except urllib.error.HTTPError as e:
+                detail = ""
+                try:
+                    detail = json.loads(e.read().decode("utf-8")).get("error", {}).get("message", "")
+                except Exception:
+                    pass
+                self.send_json({"ok": False, "error": f"Groq key rejected (HTTP {e.code}): {detail or e.reason}"}, 400)
+            except Exception as e:
+                self.send_json({"ok": False, "error": str(e)}, 400)
+            return
+
+        if path == "/api/pick-video":
+            try:
+                picked = pick_local_video_file()
+                if not picked:
+                    self.send_json({"cancelled": True})
+                    return
+                info = probe_media_file(Path(picked))
+                self.send_json({"cancelled": False, "video": info})
+            except Exception as e:
+                self.send_json({"error": str(e)}, 400)
+            return
+
+        if path == "/api/transcribe":
+            jid = uuid.uuid4().hex[:12]
+            cancel_ev = threading.Event()
+            with JOBS_LOCK:
+                JOBS[jid] = {
+                    "id": jid,
+                    "type": "transcribe",
+                    "status": "queued",
+                    "percent": 0,
+                    "message": "Starting Groq Whisper transcription...",
+                    "_cancel": cancel_ev,
+                }
+            t = threading.Thread(target=run_transcribe_job, args=(jid, body, cancel_ev), daemon=True)
+            t.start()
+            self.send_json({"job_id": jid})
             return
 
         if path == "/api/test-key":
